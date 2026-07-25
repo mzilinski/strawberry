@@ -54,6 +54,7 @@
 #include <QPromise>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QDeadlineTimer>
 #include <QMetaType>
 #include <QByteArray>
 #include <QList>
@@ -117,6 +118,10 @@ constexpr quint64 kFaderBufferDurationMsec = 5;
 
 // The maximum of the "volume" property of the volume element.
 constexpr double kMaxVolume = 10.0;
+
+// How long a requested state change may run before the pipeline is considered stuck and abandoned.
+// A buggy source element can block gst_element_set_state() forever (e.g. souphttpsrc waiting on a HTTP request that unlock() fails to cancel when the connection silently died); without a deadline that would freeze pipeline teardown and eventually the whole application.
+constexpr std::chrono::seconds kFinishWatchdogTimeout = 20s;
 
 constexpr int kEqBandCount = EqualizerConstants::kBandCount;
 
@@ -222,7 +227,7 @@ GstEnginePipeline::GstEnginePipeline(QObject *parent)
       pending_seek_ready_previous_state_(GST_STATE_NULL),
       seek_reset_preroll_pending_(false),
       last_known_position_ns_(0),
-      seek_base_time_(GST_CLOCK_TIME_NONE),
+      seek_base_time_(std::make_shared<std::atomic<GstClockTime>>(GST_CLOCK_TIME_NONE)),
       next_uri_set_(false),
       next_uri_need_reset_(false),
       next_uri_reset_(false),
@@ -264,7 +269,10 @@ GstEnginePipeline::GstEnginePipeline(QObject *parent)
       gapless_transition_(false),
       finish_requested_(false),
       finished_(false),
+      stuck_(false),
+      timer_finish_watchdog_(new QTimer(this)),
       bus_message_generation_(0),
+      state_threadpool_(new QThreadPool),
       set_state_async_in_progress_(0),
       set_state_request_generation_(0),
       pending_seek_ready_state_request_generation_(0) {
@@ -277,12 +285,16 @@ GstEnginePipeline::GstEnginePipeline(QObject *parent)
 
   // A single thread, so gst_element_set_state() calls for this pipeline are always applied in the order they were requested.
   // Two of them running concurrently would let the pipeline settle in whichever state happened to be applied last rather than the one requested last.
-  state_threadpool_.setMaxThreadCount(1);
+  state_threadpool_->setMaxThreadCount(1);
   // Let idle threads expire sooner than the 30 second default: with one pool per pipeline, an idle thread per pipeline would otherwise be kept around for that long whenever several pipelines exist concurrently (the current one, a fadeout and any pipeline still on its way to NULL).
-  state_threadpool_.setExpiryTimeout(2000);
+  state_threadpool_->setExpiryTimeout(2000);
 
   eq_band_gains_.reserve(kEqBandCount);
   for (int i = 0; i < kEqBandCount; ++i) eq_band_gains_ << 0;
+
+  timer_finish_watchdog_->setSingleShot(true);
+  timer_finish_watchdog_->setInterval(kFinishWatchdogTimeout);
+  QObject::connect(timer_finish_watchdog_, &QTimer::timeout, this, &GstEnginePipeline::FinishWatchdogTimeout);
 
 }
 
@@ -294,10 +306,10 @@ GstEnginePipeline::~GstEnginePipeline() {
 
     // Wait for any ongoing state changes for this pipeline to complete before setting to NULL.
     // This prevents race conditions with async state transitions.
-    // It is also what makes state_threadpool_ safe to hold as a member: each task captured the raw pipeline_ pointer that is unreffed below, and while ~QThreadPool() does block until its runnables have completed, it only runs after this destructor body has already unreffed the pipeline.
-    // So the pool must be empty by the time we get there, and waiting on the futures here is what guarantees that.
-    {
-      // Copy futures to local list to avoid holding mutex during waitForFinished()
+    // It is also what makes deleting state_threadpool_ below safe: each task captured the raw pipeline_ pointer that is unreffed before the pool is deleted, and while ~QThreadPool() does block until its runnables have completed, waiting on the futures here is what guarantees the pool is already empty by then.
+    // The wait is deadline-bounded: a state change stuck inside a broken source element would otherwise block this destructor (and with it the calling thread) forever.
+    if (!stuck_.load()) {
+      // Copy futures to local list to avoid holding mutex while waiting
       QList<QFuture<GstStateChangeReturn>> futures_to_wait;
       {
         QMutexLocker locker(&mutex_pending_state_changes_);
@@ -305,44 +317,64 @@ GstEnginePipeline::~GstEnginePipeline() {
         pending_state_changes_.clear();
       }
 
-      // Wait for all pending futures to complete
-      for (QFuture<GstStateChangeReturn> &future : futures_to_wait) {
-        future.waitForFinished();
+      QDeadlineTimer deadline(kFinishWatchdogTimeout);
+      for (const QFuture<GstStateChangeReturn> &future : std::as_const(futures_to_wait)) {
+        while (!future.isFinished() && !deadline.hasExpired()) QThread::msleep(50);
+        if (!future.isFinished()) {
+          stuck_ = true;
+          break;
+        }
       }
     }
 
-    // Setting the pipeline to NULL flushes it, which releases any pad still blocked in a serialized event (e.g. a manufactured-EOS gst_pad_send_event() call from SendEosWhenQueueIsEmpty(), still running on a worker thread).
-    // This must happen with pipeline_ still referenced/valid but before we wait for those pad-send futures below, otherwise waitForFinished() could block forever: nothing else would ever unblock that pad.
-    gst_element_set_state(pipeline_, GST_STATE_NULL);
+    if (stuck_.load()) {
+      // A state change never completed, so a GStreamer thread may still be inside gst_element_set_state() holding locks on this pipeline.
+      // Setting it to NULL or unreffing it here could block forever or crash; leaking the pipeline is the lesser harm.
+      // This also skips waiting for pending pad send events below, since without the NULL flush a manufactured-EOS pad send could block forever as well.
+      // The thread pool is leaked with it: its stuck runnable is what is blocked inside gst_element_set_state(), and ~QThreadPool() would wait for it forever.
+      qLog(Error) << "Pipeline" << id() << "is stuck in a state change, abandoning it without cleanup";
+      pipeline_ = nullptr;
+      audiobin_ = nullptr;
+      state_threadpool_ = nullptr;
+    }
+    else {
+      // Setting the pipeline to NULL flushes it, which releases any pad still blocked in a serialized event (e.g. a manufactured-EOS gst_pad_send_event() call from SendEosWhenQueueIsEmpty(), still running on a worker thread).
+      // This must happen with pipeline_ still referenced/valid but before we wait for those pad-send futures below, otherwise waitForFinished() could block forever: nothing else would ever unblock that pad.
+      gst_element_set_state(pipeline_, GST_STATE_NULL);
 
-    // Now wait for any manufactured-EOS pad sends still running on a worker thread, since they act directly on audiobin_'s pad and must not race with tearing it down below.
-    {
-      QList<QFuture<gboolean>> futures_to_wait;
+      // Now wait for any manufactured-EOS pad sends still running on a worker thread, since they act directly on audiobin_'s pad and must not race with tearing it down below.
       {
-        QMutexLocker locker(&mutex_pending_pad_send_events_);
-        futures_to_wait = pending_pad_send_events_;
-        pending_pad_send_events_.clear();
+        QList<QFuture<gboolean>> futures_to_wait;
+        {
+          QMutexLocker locker(&mutex_pending_pad_send_events_);
+          futures_to_wait = pending_pad_send_events_;
+          pending_pad_send_events_.clear();
+        }
+
+        for (QFuture<gboolean> &future : futures_to_wait) {
+          future.waitForFinished();
+        }
       }
 
-      for (QFuture<gboolean> &future : futures_to_wait) {
-        future.waitForFinished();
+      GstElement *audiobin = nullptr;
+      g_object_get(GST_OBJECT(pipeline_), "audio-sink", &audiobin, nullptr);
+
+      gst_object_unref(GST_OBJECT(pipeline_));
+      pipeline_ = nullptr;
+
+      if (audiobin_ && audiobin_ != audiobin) {
+        gst_object_unref(GST_OBJECT(audiobin_));
       }
-    }
-
-    GstElement *audiobin = nullptr;
-    g_object_get(GST_OBJECT(pipeline_), "audio-sink", &audiobin, nullptr);
-
-    gst_object_unref(GST_OBJECT(pipeline_));
-    pipeline_ = nullptr;
-
-    if (audiobin_ && audiobin_ != audiobin) {
-      gst_object_unref(GST_OBJECT(audiobin_));
-    }
-    audiobin_ = nullptr;
-    if (audiobin) {
-      gst_object_unref(GST_OBJECT(audiobin));
+      audiobin_ = nullptr;
+      if (audiobin) {
+        gst_object_unref(GST_OBJECT(audiobin));
+      }
     }
   }
+
+  // Deleted only after the pipeline is gone: ~QThreadPool() waits for its runnables, which all completed above unless the pipeline was abandoned as stuck, in which case the pool was already nulled so it leaks with the pipeline.
+  delete state_threadpool_;
+  state_threadpool_ = nullptr;
 
   qLog(Debug) << "Pipeline" << id() << "deleted";
 
@@ -656,6 +688,8 @@ bool GstEnginePipeline::Finish() {
     // Drive the pipeline to NULL without blocking; SetStateFinishedSlot() emits Finished() once it settles.
     // Routing through the async queue orders this NULL request after any state change already queued, and SetStateAsyncSlot() drops those queued non-NULL requests now that finishing has been requested.
     SetStateAsync(GST_STATE_NULL);
+    // If the NULL transition never settles (a source element can be stuck in a network request that ignores unlock), FinishWatchdogTimeout() abandons the pipeline so the engine is not blocked forever.
+    timer_finish_watchdog_->start();
   }
 
   return finished_.load();
@@ -3317,7 +3351,10 @@ QFuture<GstStateChangeReturn> GstEnginePipeline::ApplyState(const GstState reque
     watcher->deleteLater();
     SetStateFinishedSlot(state, state_change_return);
   });
-  QFuture<GstStateChangeReturn> future = QtConcurrent::run(&state_threadpool_, [this, state]() { return SetPipelineState(state); });
+  // A timed-out state change can outlive this object. Keep the seek time shared with the worker.
+  QFuture<GstStateChangeReturn> future = QtConcurrent::run(state_threadpool_, [pipeline = pipeline_, pipeline_id = id(), seek_base_time = seek_base_time_, state]() {
+    return SetPipelineState(pipeline, pipeline_id, *seek_base_time, state);
+  });
   watcher->setFuture(future);
 
   // Track this future so the destructor can wait for it and so it counts as a state change in progress.
@@ -3334,21 +3371,21 @@ QFuture<GstStateChangeReturn> GstEnginePipeline::ApplyState(const GstState reque
 // After a seek the running time starts from 0, and the pipeline goes back to PLAYING from a GStreamer thread when it prerolled.
 // When it's paused right before that, like for buffering, GStreamer handles it as if it was playing, and calculates the start time with the base time from before the seek.
 // The audio sink then drops audio for as long as the pipeline was playing before the seek, so keep the start time when the pipeline wasn't playing since the seek.
-GstStateChangeReturn GstEnginePipeline::SetPipelineState(const GstState state) {
+GstStateChangeReturn GstEnginePipeline::SetPipelineState(GstElement *pipeline, const int pipeline_id, const std::atomic<GstClockTime> &seek_base_time, const GstState state) {
 
   if (state != GST_STATE_PAUSED) {
-    return gst_element_set_state(pipeline_, state);
+    return gst_element_set_state(pipeline, state);
   }
 
   // The pipeline can't go to PLAYING from the GStreamer thread while this is locked.
-  GST_STATE_LOCK(pipeline_);
-  const GstClockTime start_time = gst_element_get_start_time(pipeline_);
-  const GstStateChangeReturn state_change_return = gst_element_set_state(pipeline_, state);
-  if (gst_element_get_base_time(pipeline_) == seek_base_time_.load() && gst_element_get_start_time(pipeline_) != start_time) {
-    qLog(Debug) << "Pipeline" << id() << "was paused before it was playing after the seek, keeping start time";
-    gst_element_set_start_time(pipeline_, start_time);
+  GST_STATE_LOCK(pipeline);
+  const GstClockTime start_time = gst_element_get_start_time(pipeline);
+  const GstStateChangeReturn state_change_return = gst_element_set_state(pipeline, state);
+  if (gst_element_get_base_time(pipeline) == seek_base_time.load() && gst_element_get_start_time(pipeline) != start_time) {
+    qLog(Debug) << "Pipeline" << pipeline_id << "was paused before it was playing after the seek, keeping start time";
+    gst_element_set_start_time(pipeline, start_time);
   }
-  GST_STATE_UNLOCK(pipeline_);
+  GST_STATE_UNLOCK(pipeline);
 
   return state_change_return;
 
@@ -3391,10 +3428,35 @@ void GstEnginePipeline::EmitFinishedIfQuiescent() {
   }
   if (!quiescent) return;
 
+  EmitFinishedOnce();
+
+}
+
+void GstEnginePipeline::EmitFinishedOnce() {
+
   bool expected = false;
   if (finished_.compare_exchange_strong(expected, true)) {
+    timer_finish_watchdog_->stop();
     Q_EMIT Finished();
   }
+
+}
+
+void GstEnginePipeline::FinishWatchdogTimeout() {
+
+  if (finished_.load()) return;
+
+  int pending = 0;
+  {
+    QMutexLocker locker(&mutex_pending_state_changes_);
+    pending = static_cast<int>(pending_state_changes_.size());
+  }
+
+  qLog(Error) << "Pipeline" << id() << "did not reach the NULL state within" << kFinishWatchdogTimeout.count() << "seconds (" << pending << "state change(s) still in flight), abandoning it";
+
+  // Mark the pipeline as stuck so the destructor knows a GStreamer thread may still hold locks on it and leaks it instead of blocking, then release Finish() waiters so the engine can move on.
+  stuck_ = true;
+  EmitFinishedOnce();
 
 }
 
@@ -3658,7 +3720,7 @@ bool GstEnginePipeline::Seek(const qint64 nanosec, const int expected_track_chan
   const GstClockTime base_time = gst_element_get_base_time(pipeline_);
   const bool success = gst_element_seek_simple(pipeline_, GST_FORMAT_TIME, GstSeekFlagsForPipeline(pipeline_), nanosec);
   if (success) {
-    seek_base_time_ = base_time;
+    seek_base_time_->store(base_time);
     // The audio in the buffer of the audio device is dropped, and the running time starts from 0 again.
     if (GST_CLOCK_TIME_IS_VALID(fadeout_end_running_time_.load())) {
       fadeout_end_running_time_ = 0;

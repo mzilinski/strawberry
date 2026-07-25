@@ -25,6 +25,7 @@
 #include "config.h"
 
 #include <atomic>
+#include <memory>
 #include <optional>
 
 #include <glib.h>
@@ -188,6 +189,7 @@ class GstEnginePipeline : public QObject {
   void StartPlaybackAfterWarmup();
   void DeviceWarmupElapsed(const quint64 device_warmup_generation);
   void EmitFinishedIfQuiescent();
+  void EmitFinishedOnce();
   void SetNextUrl();
 
   static GstPadProbeReturn UpstreamEventsProbeCallback(GstPad *pad, GstPadProbeInfo *info, gpointer self);
@@ -262,9 +264,10 @@ class GstEnginePipeline : public QObject {
   void ApplyPendingStateAfterSeek();
   void ApplyPendingStateAfterSkippedSeek();
   void SetStateAsyncSlot(const GstState state, const quint64 state_request_generation, const bool buffering_pause);
-  GstStateChangeReturn SetPipelineState(const GstState state);
+  static GstStateChangeReturn SetPipelineState(GstElement *pipeline, const int pipeline_id, const std::atomic<GstClockTime> &seek_base_time, const GstState state);
 
  private Q_SLOTS:
+  void FinishWatchdogTimeout();
   void SetStateFinishedSlot(const GstState state, const GstStateChangeReturn state_change_return);
   void FinishFaderImmediately(const QTimeLine::Direction direction, const bool use_fudge_timer);
   void SetFaderVolume(const qreal volume);
@@ -404,7 +407,7 @@ class GstEnginePipeline : public QObject {
   std::atomic<bool> seek_reset_preroll_pending_;
 
   mutable std::atomic<gint64> last_known_position_ns_;
-  std::atomic<GstClockTime> seek_base_time_;
+  const std::shared_ptr<std::atomic<GstClockTime>> seek_base_time_;
 
   std::atomic<bool> next_uri_set_;
   std::atomic<bool> next_uri_need_reset_;
@@ -472,9 +475,17 @@ class GstEnginePipeline : public QObject {
   std::atomic<bool> finish_requested_;
   std::atomic<bool> finished_;
 
+  // Set when a state change never completed within the watchdog deadline (e.g. a source element stuck in a network request that ignores unlock).
+  // A stuck pipeline is abandoned: Finished() is force-emitted so the engine can move on, and the destructor deliberately leaks the GStreamer objects instead of blocking forever.
+  std::atomic<bool> stuck_;
+  QTimer *timer_finish_watchdog_;
+
   std::atomic<quint64> bus_message_generation_;
 
-  QThreadPool state_threadpool_;
+  // Per-pipeline thread pool for gst_element_set_state() calls, limited to one thread so that no two state changes run concurrently on this pipeline and queued tasks (submitted via SetStateAsync) run in submission order.
+  // It is per-pipeline rather than shared so that a slow downwards transition on one pipeline (going to NULL can block until the streaming threads have stopped) cannot hold up another pipeline's state changes.
+  // Held by pointer so the destructor can leak it together with a stuck pipeline: ~QThreadPool() waits for its runnables, and a state change stuck inside a broken source element would never let that wait return.
+  QThreadPool *state_threadpool_;
 
   std::atomic<int> set_state_async_in_progress_;
 

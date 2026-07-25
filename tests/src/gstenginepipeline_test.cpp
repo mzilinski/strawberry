@@ -35,6 +35,7 @@
 #include <cstring>
 #include <thread>
 #include <initializer_list>
+#include <memory>
 #include <utility>
 
 #include <QtGlobal>
@@ -59,6 +60,7 @@
 #include <QList>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QSemaphore>
 #include <QTemporaryFile>
 #include <QThread>
 #include <QTimeLine>
@@ -77,6 +79,38 @@ using namespace Qt::Literals::StringLiterals;
 // Declared at file scope so that GstEnginePipeline's "friend class GstEnginePipelineTest;" resolves to this class.
 class GstEnginePipelineTest {
  public:
+  static void CheckLatePause() {
+    QSemaphore unblock;
+    GstElement *element = gst_pipeline_new(nullptr);
+    QThreadPool *pool = nullptr;
+    std::weak_ptr<std::atomic<GstClockTime>> seek_time;
+    QFuture<GstStateChangeReturn> pause;
+    int finished = 0;
+    {
+      GstEnginePipeline pipeline;
+      pipeline.pipeline_ = element;
+      pool = pipeline.state_threadpool_;
+      seek_time = pipeline.seek_base_time_;
+      QObject::connect(&pipeline, &GstEnginePipeline::Finished, &pipeline, [&finished]() { ++finished; });
+      pool->start([&unblock]() { unblock.tryAcquire(1, 10000); });
+      pause = pipeline.ApplyState(GST_STATE_PAUSED);
+      EXPECT_FALSE(pipeline.Finish());
+      pipeline.FinishWatchdogTimeout();
+      pipeline.FinishWatchdogTimeout();
+      EXPECT_EQ(1, finished);
+      EXPECT_FALSE(pause.isFinished());
+    }
+
+    // The queued pause must still have its seek time after the wrapper is gone.
+    EXPECT_FALSE(seek_time.expired());
+    unblock.release();
+    delete pool;
+    EXPECT_EQ(GST_STATE_CHANGE_SUCCESS, pause.result());
+    EXPECT_TRUE(seek_time.expired());
+    gst_element_set_state(element, GST_STATE_NULL);
+    gst_object_unref(element);
+  }
+
   static GstClockTime BufferRunningTime(GstPad *pad, const GstClockTime timestamp) { return GstEnginePipeline::BufferRunningTime(pad, timestamp); }
   // Waits until the GStreamer pipeline itself is in the state, without processing the bus messages, so the cached state in the GstEnginePipeline is not updated.
   static bool WaitForPipelineState(GstEnginePipeline &pipeline, const GstState state, const int timeout_msec = 10000) {
@@ -106,17 +140,17 @@ class GstEnginePipelineTest {
       GST_OBJECT_UNLOCK(pipeline.pipeline_);
     }
     EXPECT_EQ(GST_STATE_PLAYING, next_state);
-    pipeline.SetPipelineState(GST_STATE_PAUSED);
+    GstEnginePipeline::SetPipelineState(pipeline.pipeline_, pipeline.id(), *pipeline.seek_base_time_, GST_STATE_PAUSED);
     GST_STATE_UNLOCK(pipeline.pipeline_);
     return gst_element_get_start_time(pipeline.pipeline_);
   }
 
   // Plays for the duration, pauses, and returns the start time.
   static GstClockTime PlayAndPause(GstEnginePipeline &pipeline, const unsigned long duration_msec) {
-    pipeline.SetPipelineState(GST_STATE_PLAYING);
+    GstEnginePipeline::SetPipelineState(pipeline.pipeline_, pipeline.id(), *pipeline.seek_base_time_, GST_STATE_PLAYING);
     EXPECT_TRUE(WaitForPipelineState(pipeline, GST_STATE_PLAYING));
     QThread::msleep(duration_msec);
-    pipeline.SetPipelineState(GST_STATE_PAUSED);
+    GstEnginePipeline::SetPipelineState(pipeline.pipeline_, pipeline.id(), *pipeline.seek_base_time_, GST_STATE_PAUSED);
     return gst_element_get_start_time(pipeline.pipeline_);
   }
 
@@ -725,6 +759,11 @@ class PeakBufferConsumer : public GstBufferConsumer {
 
   std::atomic<int> peak_ = 0;
 };
+
+TEST(GstEnginePipelineTest, QueuedPauseCanFinishAfterWatchdogTimeout) {
+  InitializeGStreamer();
+  GstEnginePipelineTest::CheckLatePause();
+}
 
 TEST(GstEnginePipelineTest, PartialTagUpdatesPreserveMetadataAndExplicitTagsWin) {
 
