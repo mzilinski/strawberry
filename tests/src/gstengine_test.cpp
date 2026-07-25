@@ -300,7 +300,7 @@ class GstEngineTest {
   static QUrl PipelineStreamUrl(const GstEngine &engine) { return engine.current_pipeline_->stream_url(); }
   // Blocks the state changes of the pipeline until the semaphore is released, the state changes run one at a time, so the next state change waits for this.
   static void BlockStateChanges(GstEngine &engine, const SharedPtr<QSemaphore> &semaphore) {
-    engine.current_pipeline_->state_threadpool_.start([semaphore]() { semaphore->acquire(); });
+    engine.current_pipeline_->state_threadpool_->start([semaphore]() { semaphore->acquire(); });
   }
   // The state changes which were applied, and did not finish yet, like while they are blocked with BlockStateChanges(), a request which is skipped is not applied.
   static qsizetype StateChangesInProgress(GstEngine &engine) {
