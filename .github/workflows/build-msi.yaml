@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   arch: x86_64
@@ -74,7 +74,7 @@ jobs:
           echo "api_credentials_encryption_key=${key}" >> $GITHUB_ENV
 
       - name: Cleanup PATH
-        uses: egor-tensin/cleanup-path@v5
+        uses: egor-tensin/cleanup-path@e5d081b08b72386b66603cdede2bfa9aa0cdfdd7 # v5.0.5
         with:
           dirs: ${{env.prefix_path_backslash}}\bin;C:\Windows;C:\Windows\system32;C:\Windows\System32\WindowsPowerShell\v1.0;C:\Program Files\PowerShell\7;C:\Program Files\Git\bin;C:\Program Files\CMake\bin;C:\Program Files\GitHub CLI;C:\Program Files\dotnet;C:\Users\runneradmin\.dotnet\tools
 
@@ -105,7 +105,7 @@ jobs:
           echo "ccache=${ccache}" >> $GITHUB_ENV
 
       - name: Setup MSVC Environment
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: ${{env.msi_arch}}
           sdk: 10.0.22621.0
@@ -211,9 +211,25 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # Only this job gets write access, so the build steps and third-party actions above run with a read-only token.
+  attach-msi:
+    name: Attach MSI to release
+    needs: build-msi
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+
+      - name: Download MSI artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: strawberry-msi-${{env.msi_arch}}
+          path: msi
+
       - name: Attach MSI to release
-        if: github.event_name == 'release'
         shell: bash
         env:
           GH_TOKEN: ${{github.token}}
-        run: gh release upload "${{github.event.release.tag_name}}" build/msi/*.msi --clobber
+        run: gh release upload "${{github.event.release.tag_name}}" msi/*.msi --clobber --repo "${{github.repository}}"
