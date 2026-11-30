@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        opensuse_version: [ 'tumbleweed', 'leap:16.0' ]
+        opensuse_version: [ 'tumbleweed', 'leap:16.0', 'leap:16.1' ]
     container:
       image: opensuse/${{matrix.opensuse_version}}
     steps:
@@ -56,6 +56,7 @@ jobs:
             gstreamer-plugins-base-devel
             gstreamer-plugins-base
             gstreamer-plugins-good
+            libsoup-3_0-0
             taglib-devel
             libicu-devel
             libuchardet-devel
@@ -129,8 +130,6 @@ jobs:
           -DSPOTIFY_CLIENT_SECRET="${{secrets.SPOTIFY_CLIENT_SECRET}}"
           -DGENIUS_CLIENT_ID="${{secrets.GENIUS_CLIENT_ID}}"
           -DGENIUS_CLIENT_SECRET="${{secrets.GENIUS_CLIENT_SECRET}}"
-          -DMUSIXMATCH_APP_ID="${{secrets.MUSIXMATCH_APP_ID}}"
-          -DMUSIXMATCH_APP_SECRET="${{secrets.MUSIXMATCH_APP_SECRET}}"
           -DOPENTIDAL_CLIENT_ID="${{secrets.OPENTIDAL_CLIENT_ID}}"
           -DOPENTIDAL_CLIENT_SECRET="${{secrets.OPENTIDAL_CLIENT_SECRET}}"
           -DDISCOGS_CLIENT_ID="${{secrets.DISCOGS_CLIENT_ID}}"
@@ -283,8 +282,6 @@ jobs:
           -DSPOTIFY_CLIENT_SECRET="${{secrets.SPOTIFY_CLIENT_SECRET}}"
           -DGENIUS_CLIENT_ID="${{secrets.GENIUS_CLIENT_ID}}"
           -DGENIUS_CLIENT_SECRET="${{secrets.GENIUS_CLIENT_SECRET}}"
-          -DMUSIXMATCH_APP_ID="${{secrets.MUSIXMATCH_APP_ID}}"
-          -DMUSIXMATCH_APP_SECRET="${{secrets.MUSIXMATCH_APP_SECRET}}"
           -DOPENTIDAL_CLIENT_ID="${{secrets.OPENTIDAL_CLIENT_ID}}"
           -DOPENTIDAL_CLIENT_SECRET="${{secrets.OPENTIDAL_CLIENT_SECRET}}"
           -DDISCOGS_CLIENT_ID="${{secrets.DISCOGS_CLIENT_ID}}"
@@ -388,6 +385,8 @@ jobs:
           hicolor-icon-theme
           gstreamer1.0-plugins-base
           gstreamer1.0-plugins-good
+          gstreamer1.0-soup
+          || true
       - name: Remove files
         run: rm -rf /usr/lib64/qt6/lib/cmake/Qt6Sql/{Qt6QMYSQL*,Qt6QODBCD*,Qt6QPSQL*,Qt6QIBase*}
       - name: Checkout
@@ -430,8 +429,6 @@ jobs:
           -DSPOTIFY_CLIENT_SECRET="${{secrets.SPOTIFY_CLIENT_SECRET}}"
           -DGENIUS_CLIENT_ID="${{secrets.GENIUS_CLIENT_ID}}"
           -DGENIUS_CLIENT_SECRET="${{secrets.GENIUS_CLIENT_SECRET}}"
-          -DMUSIXMATCH_APP_ID="${{secrets.MUSIXMATCH_APP_ID}}"
-          -DMUSIXMATCH_APP_SECRET="${{secrets.MUSIXMATCH_APP_SECRET}}"
           -DOPENTIDAL_CLIENT_ID="${{secrets.OPENTIDAL_CLIENT_ID}}"
           -DOPENTIDAL_CLIENT_SECRET="${{secrets.OPENTIDAL_CLIENT_SECRET}}"
           -DDISCOGS_CLIENT_ID="${{secrets.DISCOGS_CLIENT_ID}}"
@@ -583,8 +580,6 @@ jobs:
           -DSPOTIFY_CLIENT_SECRET="${{secrets.SPOTIFY_CLIENT_SECRET}}"
           -DGENIUS_CLIENT_ID="${{secrets.GENIUS_CLIENT_ID}}"
           -DGENIUS_CLIENT_SECRET="${{secrets.GENIUS_CLIENT_SECRET}}"
-          -DMUSIXMATCH_APP_ID="${{secrets.MUSIXMATCH_APP_ID}}"
-          -DMUSIXMATCH_APP_SECRET="${{secrets.MUSIXMATCH_APP_SECRET}}"
           -DOPENTIDAL_CLIENT_ID="${{secrets.OPENTIDAL_CLIENT_ID}}"
           -DOPENTIDAL_CLIENT_SECRET="${{secrets.OPENTIDAL_CLIENT_SECRET}}"
           -DDISCOGS_CLIENT_ID="${{secrets.DISCOGS_CLIENT_ID}}"
@@ -669,6 +664,7 @@ jobs:
             libcdio-dev
             libmtp-dev
             libgpod-dev
+            libgnutls28-dev
             libxkbcommon-dev
             libwayland-dev
             libsparsehash-dev
@@ -747,8 +743,6 @@ jobs:
           -DSPOTIFY_CLIENT_SECRET="${{secrets.SPOTIFY_CLIENT_SECRET}}"
           -DGENIUS_CLIENT_ID="${{secrets.GENIUS_CLIENT_ID}}"
           -DGENIUS_CLIENT_SECRET="${{secrets.GENIUS_CLIENT_SECRET}}"
-          -DMUSIXMATCH_APP_ID="${{secrets.MUSIXMATCH_APP_ID}}"
-          -DMUSIXMATCH_APP_SECRET="${{secrets.MUSIXMATCH_APP_SECRET}}"
           -DOPENTIDAL_CLIENT_ID="${{secrets.OPENTIDAL_CLIENT_ID}}"
           -DOPENTIDAL_CLIENT_SECRET="${{secrets.OPENTIDAL_CLIENT_SECRET}}"
           -DDISCOGS_CLIENT_ID="${{secrets.DISCOGS_CLIENT_ID}}"
@@ -907,8 +901,6 @@ jobs:
           -DSPOTIFY_CLIENT_SECRET="${{secrets.SPOTIFY_CLIENT_SECRET}}"
           -DGENIUS_CLIENT_ID="${{secrets.GENIUS_CLIENT_ID}}"
           -DGENIUS_CLIENT_SECRET="${{secrets.GENIUS_CLIENT_SECRET}}"
-          -DMUSIXMATCH_APP_ID="${{secrets.MUSIXMATCH_APP_ID}}"
-          -DMUSIXMATCH_APP_SECRET="${{secrets.MUSIXMATCH_APP_SECRET}}"
           -DOPENTIDAL_CLIENT_ID="${{secrets.OPENTIDAL_CLIENT_ID}}"
           -DOPENTIDAL_CLIENT_SECRET="${{secrets.OPENTIDAL_CLIENT_SECRET}}"
           -DDISCOGS_CLIENT_ID="${{secrets.DISCOGS_CLIENT_ID}}"
@@ -1035,8 +1027,6 @@ jobs:
           -DSPOTIFY_CLIENT_SECRET="${{secrets.SPOTIFY_CLIENT_SECRET}}"
           -DGENIUS_CLIENT_ID="${{secrets.GENIUS_CLIENT_ID}}"
           -DGENIUS_CLIENT_SECRET="${{secrets.GENIUS_CLIENT_SECRET}}"
-          -DMUSIXMATCH_APP_ID="${{secrets.MUSIXMATCH_APP_ID}}"
-          -DMUSIXMATCH_APP_SECRET="${{secrets.MUSIXMATCH_APP_SECRET}}"
           -DOPENTIDAL_CLIENT_ID="${{secrets.OPENTIDAL_CLIENT_ID}}"
           -DOPENTIDAL_CLIENT_SECRET="${{secrets.OPENTIDAL_CLIENT_SECRET}}"
           -DDISCOGS_CLIENT_ID="${{secrets.DISCOGS_CLIENT_ID}}"
@@ -1186,8 +1176,6 @@ jobs:
           -DSPOTIFY_CLIENT_SECRET="${{secrets.SPOTIFY_CLIENT_SECRET}}"
           -DGENIUS_CLIENT_ID="${{secrets.GENIUS_CLIENT_ID}}"
           -DGENIUS_CLIENT_SECRET="${{secrets.GENIUS_CLIENT_SECRET}}"
-          -DMUSIXMATCH_APP_ID="${{secrets.MUSIXMATCH_APP_ID}}"
-          -DMUSIXMATCH_APP_SECRET="${{secrets.MUSIXMATCH_APP_SECRET}}"
           -DOPENTIDAL_CLIENT_ID="${{secrets.OPENTIDAL_CLIENT_ID}}"
           -DOPENTIDAL_CLIENT_SECRET="${{secrets.OPENTIDAL_CLIENT_SECRET}}"
           -DDISCOGS_CLIENT_ID="${{secrets.DISCOGS_CLIENT_ID}}"
@@ -1236,18 +1224,23 @@ jobs:
 
       - name: SSH Setup
         if: steps.set-upload-path.outputs.upload_path != ''
-        uses: shimataro/ssh-key-action@v2
-        with:
-          known_hosts: ${{secrets.SSH_KNOWN_HOSTS}}
-          key: ${{ secrets.SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          install -m 600 /dev/null ~/.ssh/id_rsa
+          printf '%s\n' "${{secrets.SSH_KEY}}" > ~/.ssh/id_rsa
+          printf '%s\n' "${{secrets.SSH_KNOWN_HOSTS}}" > ~/.ssh/known_hosts
 
       - name: Create server path
         if: steps.set-upload-path.outputs.upload_path != ''
-        run: ssh -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=no ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}} mkdir -p ${{steps.set-upload-path.outputs.upload_path}}
+        run: ssh -i $HOME/.ssh/id_rsa -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=yes ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}} mkdir -p ${{steps.set-upload-path.outputs.upload_path}}
+
+      - name: Create checksum
+        if: steps.set-upload-path.outputs.upload_path != ''
+        run: for i in Strawberry-*.AppImage; do sha256sum "${i}" > "${i}.sha256sum"; done
 
       - name: rsync
         if: steps.set-upload-path.outputs.upload_path != ''
-        run: rsync -e "ssh -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=no" -var Strawberry-*.AppImage ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}}:${{steps.set-upload-path.outputs.upload_path}}/
+        run: rsync -e "ssh -i $HOME/.ssh/id_rsa -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=yes" -var Strawberry-*.AppImage Strawberry-*.AppImage.sha256sum ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}}:${{steps.set-upload-path.outputs.upload_path}}/
 
 
   build-freebsd:
@@ -1269,17 +1262,19 @@ jobs:
         df -h
     - name: Build FreeBSD
       id: build-freebsd
-      uses: vmactions/freebsd-vm@v1.5.9
+      uses: vmactions/freebsd-vm@v1.6.0
       with:
         usesh: true
         mem: 8192
-        prepare: pkg install -y git cmake pkgconf openssl alsa-lib glib qt6-base qt6-tools sqlite gstreamer1 gstreamer1-plugins chromaprint libebur128 taglib libcdio libmtp gdk-pixbuf2 fftw3 icu uchardet kdsingleapplication googletest pulseaudio sparsehash libsecret plasma6-layer-shell-qt
+        prepare: pkg install -y git cmake pkgconf openssl alsa-lib glib qt6-base qt6-tools sqlite gstreamer1 gstreamer1-plugins gstreamer1-plugins-good chromaprint libebur128 taglib libcdio libmtp gdk-pixbuf2 fftw3 icu uchardet kdsingleapplication googletest pulseaudio sparsehash libsecret plasma6-layer-shell-qt
         run: |
           set -e
           git config --global --add safe.directory ${GITHUB_WORKSPACE}
           cmake -E make_directory build
           cmake -S . -B build -DCMAKE_BUILD_TYPE="Debug" -DENABLE_GPOD=OFF
           cmake --build build --config Debug --parallel 4
+          cmake --build build --config Debug --target build_tests --parallel 4
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build --build-config Debug --output-on-failure
 
 
   build-openbsd:
@@ -1299,7 +1294,7 @@ jobs:
       with:
         usesh: true
         mem: 4096
-        prepare: pkg_add git cmake pkgconf glib2 qt6-qtbase qt6-qttools sqlite gstreamer1 gstreamer1-plugins-base chromaprint libebur128 taglib libcdio libmtp gdk-pixbuf libgpod fftw3 icu4c uchardet kdsingleapplication pulseaudio sparsehash libsecret layer-shell-qt
+        prepare: pkg_add git cmake glib2 qt6-qtbase qt6-qttools sqlite3 gstreamer1 gst-plugins-base gst-plugins-good chromaprint libebur128 taglib libcdio libmtp gdk-pixbuf libgpod fftw3 icu4c uchardet kdsingleapplication pulseaudio sparsehash libsecret layer-shell-qt gtest
         run: |
           set -e
           export LDFLAGS="-L/usr/local/lib"
@@ -1307,6 +1302,8 @@ jobs:
           cmake -E make_directory build
           cmake -S . -B build -DCMAKE_BUILD_TYPE="Debug" -DENABLE_ALSA=OFF -DENABLE_DISCORD_RPC=OFF
           cmake --build build --config Debug --parallel 4
+          cmake --build build --config Debug --target build_tests --parallel 4
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build --build-config Debug --output-on-failure
 
 
   build-macos:
@@ -1433,8 +1430,6 @@ jobs:
           -DSPOTIFY_CLIENT_SECRET="${{secrets.SPOTIFY_CLIENT_SECRET}}"
           -DGENIUS_CLIENT_ID="${{secrets.GENIUS_CLIENT_ID}}"
           -DGENIUS_CLIENT_SECRET="${{secrets.GENIUS_CLIENT_SECRET}}"
-          -DMUSIXMATCH_APP_ID="${{secrets.MUSIXMATCH_APP_ID}}"
-          -DMUSIXMATCH_APP_SECRET="${{secrets.MUSIXMATCH_APP_SECRET}}"
           -DOPENTIDAL_CLIENT_ID="${{secrets.OPENTIDAL_CLIENT_ID}}"
           -DOPENTIDAL_CLIENT_SECRET="${{secrets.OPENTIDAL_CLIENT_SECRET}}"
           -DDISCOGS_CLIENT_ID="${{secrets.DISCOGS_CLIENT_ID}}"
@@ -1443,6 +1438,14 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release --parallel 4
+
+      - name: Build tests
+        run: cmake --build build --config Release --target build_tests --parallel 4
+
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build --build-config Release --output-on-failure
 
       - name: Install
         working-directory: build
@@ -1477,12 +1480,11 @@ jobs:
 
       - name: SSH Setup
         if: env.is_upload == 'true'
-        uses: shimataro/ssh-key-action@v2
-        with:
-          known_hosts: ${{secrets.SSH_KNOWN_HOSTS}}
-          key: ${{ secrets.SSH_KEY }}
-          name: strawberry_upload
-          if_key_exists: replace
+        run: |
+          install -d -m 700 ~/.ssh
+          install -m 600 /dev/null ~/.ssh/strawberry_upload
+          printf '%s\n' "${{secrets.SSH_KEY}}" > ~/.ssh/strawberry_upload
+          printf '%s\n' "${{secrets.SSH_KNOWN_HOSTS}}" > ~/.ssh/strawberry_upload_known_hosts
 
       - name: Set Upload path
         id: set-upload-path
@@ -1496,11 +1498,20 @@ jobs:
 
       - name: Create server path
         if: steps.set-upload-path.outputs.upload_path != ''
-        run: ssh -i ~/.ssh/strawberry_upload -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=no ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}} mkdir -p ${{steps.set-upload-path.outputs.upload_path}}
+        run: ssh -i ~/.ssh/strawberry_upload -o IdentitiesOnly=yes -o UserKnownHostsFile=~/.ssh/strawberry_upload_known_hosts -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=yes ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}} mkdir -p ${{steps.set-upload-path.outputs.upload_path}}
+
+      - name: Create checksum
+        if: steps.set-upload-path.outputs.upload_path != ''
+        working-directory: build
+        run: for i in *.dmg; do shasum -a 256 "${i}" > "${i}.sha256sum"; done
 
       - name: rsync
         if: steps.set-upload-path.outputs.upload_path != ''
-        run: rsync -e "ssh -i ~/.ssh/strawberry_upload -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=no" -var build/*.dmg ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}}:${{steps.set-upload-path.outputs.upload_path}}/
+        run: rsync -e "ssh -i ~/.ssh/strawberry_upload -o IdentitiesOnly=yes -o UserKnownHostsFile=~/.ssh/strawberry_upload_known_hosts -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=yes" -var build/*.dmg build/*.dmg.sha256sum ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}}:${{steps.set-upload-path.outputs.upload_path}}/
+
+      - name: SSH Cleanup
+        if: always() && env.is_upload == 'true'
+        run: rm -f ~/.ssh/strawberry_upload ~/.ssh/strawberry_upload_known_hosts
 
 
   build-windows-mingw:
@@ -1579,7 +1590,6 @@ jobs:
           -DBUILD_WERROR=ON
           -DENABLE_WIN32_CONSOLE=$(test "${{matrix.buildtype}}" = "debug" && echo "ON" || echo "OFF")
           -DENABLE_GIO=OFF
-          -DENABLE_AUDIOCD=OFF
           -DENABLE_MTP=OFF
           -DENABLE_GPOD=OFF
           -DENABLE_SPOTIFY=OFF
@@ -1594,8 +1604,6 @@ jobs:
           -DSPOTIFY_CLIENT_SECRET="${{secrets.SPOTIFY_CLIENT_SECRET}}"
           -DGENIUS_CLIENT_ID="${{secrets.GENIUS_CLIENT_ID}}"
           -DGENIUS_CLIENT_SECRET="${{secrets.GENIUS_CLIENT_SECRET}}"
-          -DMUSIXMATCH_APP_ID="${{secrets.MUSIXMATCH_APP_ID}}"
-          -DMUSIXMATCH_APP_SECRET="${{secrets.MUSIXMATCH_APP_SECRET}}"
           -DOPENTIDAL_CLIENT_ID="${{secrets.OPENTIDAL_CLIENT_ID}}"
           -DOPENTIDAL_CLIENT_SECRET="${{secrets.OPENTIDAL_CLIENT_SECRET}}"
           -DDISCOGS_CLIENT_ID="${{secrets.DISCOGS_CLIENT_ID}}"
@@ -1730,18 +1738,25 @@ jobs:
 
       - name: SSH Setup
         if: steps.set-upload-path.outputs.upload_path != ''
-        uses: shimataro/ssh-key-action@v2
-        with:
-          known_hosts: ${{secrets.SSH_KNOWN_HOSTS}}
-          key: ${{ secrets.SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          install -m 600 /dev/null ~/.ssh/id_rsa
+          printf '%s\n' "${{secrets.SSH_KEY}}" > ~/.ssh/id_rsa
+          printf '%s\n' "${{secrets.SSH_KNOWN_HOSTS}}" > ~/.ssh/known_hosts
 
       - name: Create server path
         if: steps.set-upload-path.outputs.upload_path != ''
-        run: ssh -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=no ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}} mkdir -p ${{steps.set-upload-path.outputs.upload_path}}
+        run: ssh -i $HOME/.ssh/id_rsa -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=yes ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}} mkdir -p ${{steps.set-upload-path.outputs.upload_path}}
+
+      - name: Create checksum
+        if: steps.set-upload-path.outputs.upload_path != ''
+        shell: bash
+        working-directory: build
+        run: for i in StrawberrySetup*.exe; do sha256sum "${i}" > "${i}.sha256sum"; done
 
       - name: rsync
         if: steps.set-upload-path.outputs.upload_path != ''
-        run: rsync -e "ssh -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=no" -var build/StrawberrySetup*.exe ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}}:${{steps.set-upload-path.outputs.upload_path}}/
+        run: rsync -e "ssh -i $HOME/.ssh/id_rsa -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=yes" -var build/StrawberrySetup*.exe build/StrawberrySetup*.exe.sha256sum ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}}:${{steps.set-upload-path.outputs.upload_path}}/
 
 
   build-windows-msvc:
@@ -1807,9 +1822,22 @@ jobs:
         run: choco install --no-progress rsync
 
       - name: Cleanup PATH
-        uses: egor-tensin/cleanup-path@v5
-        with:
-          dirs: ${{env.prefix_path_backslash}}\bin;C:\Windows;C:\Windows\system32;C:\Program Files\Git\bin;C:\Program Files\CMake\bin;C:\Program Files\GitHub CLI;C:\ProgramData\Chocolatey\bin;C:\Program Files (x86)\NSIS
+        shell: pwsh
+        run: |
+          $paths = @(
+            "${{env.prefix_path_backslash}}\bin",
+            "C:\Windows",
+            "C:\Windows\system32",
+            "C:\Windows\System32\WindowsPowerShell\v1.0",
+            "C:\Program Files\PowerShell\7",
+            "C:\Program Files\Git\bin",
+            "C:\Program Files\CMake\bin",
+            "C:\Program Files\GitHub CLI",
+            "C:\Program Files\7-Zip",
+            "C:\Program Files (x86)\NSIS",
+            "C:\ProgramData\Chocolatey\bin"
+          )
+          "PATH=$($paths -join ';')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Create downloads directory
         shell: cmd
@@ -1923,7 +1951,6 @@ jobs:
           -DPKG_CONFIG_EXECUTABLE="${{env.prefix_path_forwardslash}}/bin/pkg-config.exe"
           -DICU_ROOT="${{env.prefix_path_forwardslash}}"
           -DENABLE_GIO=OFF
-          -DENABLE_AUDIOCD=OFF
           -DENABLE_MTP=OFF
           -DENABLE_GPOD=OFF
           -DENABLE_SPOTIFY=${{env.enable_spotify}}
@@ -1938,8 +1965,6 @@ jobs:
           -DSPOTIFY_CLIENT_SECRET="${{secrets.SPOTIFY_CLIENT_SECRET}}"
           -DGENIUS_CLIENT_ID="${{secrets.GENIUS_CLIENT_ID}}"
           -DGENIUS_CLIENT_SECRET="${{secrets.GENIUS_CLIENT_SECRET}}"
-          -DMUSIXMATCH_APP_ID="${{secrets.MUSIXMATCH_APP_ID}}"
-          -DMUSIXMATCH_APP_SECRET="${{secrets.MUSIXMATCH_APP_SECRET}}"
           -DOPENTIDAL_CLIENT_ID="${{secrets.OPENTIDAL_CLIENT_ID}}"
           -DOPENTIDAL_CLIENT_SECRET="${{secrets.OPENTIDAL_CLIENT_SECRET}}"
           -DDISCOGS_CLIENT_ID="${{secrets.DISCOGS_CLIENT_ID}}"
@@ -1951,6 +1976,24 @@ jobs:
         env:
           CL: "/MP"
         run: cmake --build build --config "${{env.cmake_buildtype}}" --parallel 4
+
+      - name: Build tests
+        shell: cmd
+        env:
+          CL: "/MP"
+        run: cmake --build build --config "${{env.cmake_buildtype}}" --target build_tests --parallel 4
+
+      - name: Run tests
+        shell: cmd
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_PLUGIN_PATH: ${{env.prefix_path_backslash}}\plugins
+          GST_PLUGIN_PATH: ${{env.prefix_path_backslash}}\lib\gstreamer-1.0
+        run: ctest --test-dir build --build-config "${{env.cmake_buildtype}}" --output-on-failure
+
+      - name: Delete test executables
+        shell: cmd
+        run: del /q build\tests\*.exe
 
       - name: Copy extra binaries
         shell: cmd
@@ -2104,18 +2147,26 @@ jobs:
         shell: bash
         run: |
           mkdir -p ~/.ssh
-          echo "${{secrets.SSH_KNOWN_HOSTS}}" > ~/.ssh/known_hosts
-          echo "${{secrets.SSH_KEY}}" > ~/.ssh/id_rsa
+          printf '%s\n' "${{secrets.SSH_KEY}}" > ~/.ssh/id_rsa
+          printf '%s\n' "${{secrets.SSH_KNOWN_HOSTS}}" > ~/.ssh/known_hosts
 
       - name: Create server path
         if: steps.set-upload-path.outputs.upload_path != ''
         shell: bash
-        run: ssh -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=no ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}} mkdir -p ${{steps.set-upload-path.outputs.upload_path}}
+        run: ssh -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=yes ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}} mkdir -p ${{steps.set-upload-path.outputs.upload_path}}
+
+      - name: Create checksum
+        if: steps.set-upload-path.outputs.upload_path != ''
+        shell: bash
+        working-directory: build
+        run: for i in StrawberrySetup*.exe; do sha256sum "${i}" > "${i}.sha256sum"; done
 
       - name: rsync
         if: steps.set-upload-path.outputs.upload_path != ''
         shell: bash
-        run: rsync -e "/c/ProgramData/chocolatey/lib/rsync/tools/bin/ssh.exe -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=no" -var build/StrawberrySetup*.exe ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}}:${{steps.set-upload-path.outputs.upload_path}}/
+        env:
+          MSYS_NO_PATHCONV: 1
+        run: rsync -e "C:/ProgramData/chocolatey/lib/rsync/tools/bin/ssh.exe -i $(cygpath -m ~/.ssh/id_rsa) -o IdentitiesOnly=yes -o UserKnownHostsFile=$(cygpath -m ~/.ssh/known_hosts) -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=yes" -var build/StrawberrySetup*.exe build/StrawberrySetup*.exe.sha256sum ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}}:${{steps.set-upload-path.outputs.upload_path}}/
 
 
   upload:
@@ -2143,11 +2194,17 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: artifacts
+      - name: Create checksums
+        run: |
+          for i in $(find artifacts -type f ! -name '*.sha256sum'); do
+            (cd "$(dirname "${i}")" && sha256sum "$(basename "${i}")" > "$(basename "${i}").sha256sum")
+          done
       - name: SSH Setup
-        uses: shimataro/ssh-key-action@v2
-        with:
-          known_hosts: ${{secrets.SSH_KNOWN_HOSTS}}
-          key: ${{secrets.SSH_KEY}}
+        run: |
+          install -d -m 700 ~/.ssh
+          install -m 600 /dev/null ~/.ssh/id_rsa
+          printf '%s\n' "${{secrets.SSH_KEY}}" > ~/.ssh/id_rsa
+          printf '%s\n' "${{secrets.SSH_KNOWN_HOSTS}}" > ~/.ssh/known_hosts
       - name: Upload
         run: |
           for i in $(find artifacts -type f); do
@@ -2163,8 +2220,8 @@ jobs:
                 upload_path="${{secrets.BUILDS_PATH}}/${distro_name}/${distro_version}/"
               fi
             fi
-            ssh -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=no ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}} mkdir -p ${upload_path}
-            rsync -e "ssh -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=no" -var $i ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}}:${upload_path}/
+            ssh -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=yes ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}} mkdir -p ${upload_path}
+            rsync -e "ssh -p ${{secrets.SSH_PORT}} -o StrictHostKeyChecking=yes" -var $i ${{secrets.SSH_USER}}@${{secrets.SSH_HOST}}:${upload_path}/
           done
 
 
@@ -2195,6 +2252,11 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: artifacts
+      - name: Create checksums
+        run: |
+          for i in $(find artifacts -type f ! -name '*.sha256sum'); do
+            (cd "$(dirname "${i}")" && sha256sum "$(basename "${i}")" > "$(basename "${i}").sha256sum")
+          done
       - name: Add artifacts to release
         env:
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
@@ -2204,7 +2266,7 @@ jobs:
           files=()
           for i in $(find artifacts -type f); do
             filename=$(basename $i)
-            if [[ ${filenames[@]} =~ ${filename} ]]; then
+            if printf '%s\n' "${filenames[@]}" | grep -qxF "${filename}"; then
               echo "Skipping duplicate file: ${filename}"
               continue
             fi
