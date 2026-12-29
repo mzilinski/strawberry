@@ -47,7 +47,7 @@
 #include <QFlags>
 
 #include "includes/shared_ptr.h"
-#include "utilities/cryptutils.h"
+#include "utilities/credentialsutils.h"
 #include "core/networkaccessmanager.h"
 #include "core/song.h"
 #include "core/logging.h"
@@ -294,7 +294,14 @@ void LastFMScrobbler::RequestSession(const QString &token) {
   session_url_query.addQueryItem(QString::fromLatin1(QUrl::toPercentEncoding(u"format"_s)), QString::fromLatin1(QUrl::toPercentEncoding(u"json"_s)));
   session_url.setQuery(session_url_query);
 
-  QNetworkReply *reply = CreateGetRequest(session_url);
+  // The reply has the session key, the network access manager would save it in the disk cache, since the request has no authorization header.
+  QNetworkRequest network_request(session_url);
+  network_request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+  network_request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+  network_request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+  QNetworkReply *reply = network_->get(network_request);
+  QObject::connect(reply, &QNetworkReply::sslErrors, this, &LastFMScrobbler::HandleSSLErrors);
+  replies_ << reply;
   QObject::connect(reply, &QNetworkReply::finished, this, [this, reply]() { AuthenticateReplyFinished(reply); });
 
 }
@@ -922,10 +929,10 @@ void LastFMScrobbler::Love() {
   ParamList params = ParamList()
     << Param(u"method"_s, u"track.love"_s)
     << Param(u"artist"_s, prefer_albumartist_ ? song_playing_.effective_albumartist() : song_playing_.artist())
-    << Param(u"track"_s, song_playing_.title());
+    << Param(u"track"_s, StripTitle(song_playing_.title()));
 
   if (!song_playing_.album().isEmpty()) {
-    params << Param(u"album"_s, song_playing_.album());
+    params << Param(u"album"_s, StripAlbum(song_playing_.album()));
   }
 
   if (!prefer_albumartist_ && !song_playing_.albumartist().isEmpty()) {

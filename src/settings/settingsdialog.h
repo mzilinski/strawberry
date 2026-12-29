@@ -48,6 +48,8 @@ class CoverProviders;
 class LyricsProviders;
 class AudioScrobbler;
 class StreamingServices;
+class NetworkAccessManager;
+class CredentialsManager;
 class Appearance;
 class GlobalShortcutsManager;
 class SettingsPage;
@@ -65,6 +67,8 @@ class SettingsDialog : public QDialog {
                           const SharedPtr<LyricsProviders> lyrics_providers,
                           const SharedPtr<AudioScrobbler> scrobbler,
                           const SharedPtr<StreamingServices> streaming_services,
+                          const SharedPtr<NetworkAccessManager> network,
+                          const SharedPtr<CredentialsManager> credentials_manager,
                           const SharedPtr<Appearance> appearance,
 #ifdef HAVE_GLOBALSHORTCUTS
                           GlobalShortcutsManager *global_shortcuts_manager,
@@ -106,8 +110,11 @@ class SettingsDialog : public QDialog {
   };
 
   bool is_loading_settings() const { return loading_settings_; }
+  bool is_exiting() const { return exiting_; }
 
   void OpenAtPage(const Page page);
+
+  void Exit();
 
  protected:
   void showEvent(QShowEvent *e) override;
@@ -120,7 +127,6 @@ class SettingsDialog : public QDialog {
     SettingsPage *page_;
   };
 
-  // QDialog
   void accept() override;
   void reject() override;
 
@@ -145,6 +151,7 @@ class SettingsDialog : public QDialog {
   QMainWindow *mainwindow_;
   Ui_SettingsDialog *ui_;
   bool loading_settings_;
+  bool exiting_;
   QMap<Page, PageData> pages_;
 };
 

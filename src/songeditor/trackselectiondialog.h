@@ -37,18 +37,17 @@ class QWidget;
 class QTreeWidget;
 class QPushButton;
 class Ui_TrackSelectionDialog;
-class TagReaderClient;
+class TaggerClient;
 
 class TrackSelectionDialog : public QDialog {
   Q_OBJECT
 
  public:
-  explicit TrackSelectionDialog(const SharedPtr<TagReaderClient> tagreader_client, QWidget *parent = nullptr);
+  explicit TrackSelectionDialog(const SharedPtr<TaggerClient> tagger_client, QWidget *parent = nullptr);
   ~TrackSelectionDialog() override;
 
   void set_save_on_close(bool save_on_close) { save_on_close_ = save_on_close; }
 
-  // The tags are saved in the background after the dialog was accepted, it can't be closed or used for other songs until it's done.
   bool saving() const { return saving_; }
 
   void Init(const SongList &songs);
@@ -57,7 +56,6 @@ class TrackSelectionDialog : public QDialog {
   void FetchTagProgress(const Song &original_song, const QString &progress);
   void FetchTagFinished(const Song &original_song, const SongList &songs_guessed, const QString &error = QString());
 
-  // QDialog
   void accept() override;
   void reject() override;
 
@@ -96,11 +94,10 @@ class TrackSelectionDialog : public QDialog {
   void SaveData(const QList<Data> &data) const;
 
  private:
-  const SharedPtr<TagReaderClient> tagreader_client_;
+  const SharedPtr<TaggerClient> tagger_client_;
 
   QList<Data> data_;
 
-  // Saving the tags in the background, it's waited for when this is deleted, since it uses this, and the files are not left partially written.
   QFuture<void> save_future_;
 
   QPushButton *previous_button_;

@@ -31,7 +31,6 @@
 #include <QSettings>
 #include <QNetworkProxy>
 
-#include "utilities/envutils.h"
 #include "constants/timeconstants.h"
 #include "core/logging.h"
 #include "core/settings.h"
@@ -42,8 +41,6 @@
 #ifdef HAVE_SPOTIFY
 #  include "constants/spotifysettings.h"
 #endif
-
-using namespace Qt::Literals::StringLiterals;
 
 EngineBase::EngineBase(QObject *parent)
     : QObject(parent),
@@ -83,7 +80,6 @@ EngineBase::EngineBase(QObject *parent)
       channels_enabled_(false),
       channels_(0),
       bs2b_enabled_(false),
-      http2_enabled_(true),
       strict_ssl_enabled_(false),
 #ifdef HAVE_SPOTIFY
       spotify_bitrate_(SpotifySettings::kDefaultBitrate),
@@ -130,6 +126,8 @@ bool EngineBase::Load(const QUrl &media_url, const QUrl &stream_url, const Track
 
 }
 
+// Plays a media stream represented with the URL 'u' from the given 'beginning' to the given 'end' (usually from 0 to a song's length).
+// Both markers should be passed in nanoseconds. 'end' can be negative, indicating that the real length of 'u' stream is unknown.
 bool EngineBase::Play(const QUrl &media_url, const QUrl &stream_url, const bool pause, const TrackChangeFlags flags, const bool force_stop_at_end, const quint64 beginning_offset_nanosec, const qint64 end_offset_nanosec, const quint64 offset_nanosec, const std::optional<double> ebur128_integrated_loudness_lufs) {
 
   if (!Load(media_url, stream_url, flags, force_stop_at_end, beginning_offset_nanosec, end_offset_nanosec, ebur128_integrated_loudness_lufs)) {
@@ -218,13 +216,6 @@ void EngineBase::ReloadSettings() {
   fadeout_pause_duration_nanosec_ = (fadeout_pause_duration_ * kNsecPerMsec);
 
   bs2b_enabled_ = s.value(BackendSettings::kBS2B, BackendSettings::kDefaultBS2B).toBool();
-
-  bool http2_enabled = s.value(BackendSettings::kHTTP2, BackendSettings::kDefaultHTTP2).toBool();
-  if (http2_enabled != http2_enabled_) {
-    http2_enabled_ = http2_enabled;
-    Utilities::SetEnv("SOUP_FORCE_HTTP1", http2_enabled_ ? ""_L1 : u"1"_s);
-    qLog(Debug) << "SOUP_FORCE_HTTP1:" << (http2_enabled_ ? "OFF" : "ON");
-  }
 
   strict_ssl_enabled_ = s.value(BackendSettings::kStrictSSL, BackendSettings::kDefaultStrictSSL).toBool();
 

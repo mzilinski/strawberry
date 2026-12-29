@@ -47,14 +47,14 @@ class CollectionFilter : public QSortFilterProxyModel {
   void SetFilterString(const QString &filter_string);
   QString filter_string() const { return filter_string_; }
 
+  bool FilterStringAccepts(const Song &song) const;
+
   void SetFilterMode(const CollectionFilterOptions::FilterMode filter_mode);
   void SetFilterMaxAge(const int filter_max_age);
   void SetFilterMinRating(const float filter_min_rating);
 
-  // Updates what depends on all the songs, like which songs are duplicates, when songs were added or removed, or data used by the filters was changed.
   void SongsChanged();
 
-  // Returns the songs below the indexes of this model which are not hidden by the filter.
   SongList GetChildSongs(const QModelIndexList &indexes) const;
 
  protected:
@@ -65,12 +65,10 @@ class CollectionFilter : public QSortFilterProxyModel {
   void GetChildSongs(CollectionItem *item, QSet<int> &song_ids, QList<QUrl> &urls, SongList &songs) const;
   bool HasSongFilter() const;
   bool AcceptsSong(const Song &song, const QSet<int> &duplicate_song_ids) const;
-  void CalculateFilterData(QSet<int> *duplicate_song_ids, QSet<QString> *divider_keys) const;
+  void CalculateFilterData(QSet<int> &duplicate_song_ids, QSet<QString> &divider_keys) const;
   void BeginRowsFilterChange();
   void EndRowsFilterChange();
-  // Starts the timer for when the next shown song becomes older than the age filter.
   void ScheduleMaxAgeUpdate();
-  // Moves the age cutoff to the current time, and hides the songs which became older than the age, or shows songs again when the system clock was set back.
   void MaxAgeUpdate();
 
  private:

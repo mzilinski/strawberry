@@ -56,7 +56,7 @@
 #include "collection/collectiondirectorymodel.h"
 #include "collectionsettingspage.h"
 #include "collectionsettingsdirectorymodel.h"
-#include "playlist/playlistdelegates.h"
+#include "playlist/nativeseparatorsdelegate.h"
 #include "settings/settingsdialog.h"
 #include "settings/settingspage.h"
 #include "constants/collectionsettings.h"
@@ -322,10 +322,10 @@ void CollectionSettingsPage::CacheSizeUnitChanged(int index) {
 
   switch (cache_size_unit) {
     case CacheSizeUnit::MB:
-      ui_->spinbox_cache_size->setMaximum(std::numeric_limits<int>::max() / 1024);
+      ui_->spinbox_cache_size->setRange(kSettingsCacheSizeMinimumKB / 1024, std::numeric_limits<int>::max() / 1024);
       break;
     default:
-      ui_->spinbox_cache_size->setMaximum(std::numeric_limits<int>::max());
+      ui_->spinbox_cache_size->setRange(kSettingsCacheSizeMinimumKB, std::numeric_limits<int>::max());
       break;
   }
 
@@ -348,7 +348,7 @@ void CollectionSettingsPage::DiskCacheSizeUnitChanged(int index) {
 
 void CollectionSettingsPage::UpdateIconDiskCacheSize() {
 
-  ui_->disk_cache_in_use->setText(collection_model_->icon_disk_cache_size() == 0 ? u"empty"_s : Utilities::PrettySize(collection_model_->icon_disk_cache_size()));
+  ui_->disk_cache_in_use->setText(collection_model_->icon_disk_cache_size() == 0 ? tr("empty") : Utilities::PrettySize(collection_model_->icon_disk_cache_size()));
 
 }
 

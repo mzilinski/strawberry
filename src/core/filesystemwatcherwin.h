@@ -22,7 +22,11 @@
 
 #include <QList>
 #include <QMap>
+#include <QMutex>
+#include <QString>
+#include <QStringList>
 
+#include "includes/shared_ptr.h"
 #include "filesystemwatcherinterface.h"
 
 class FileSystemWatcherWinThread;
@@ -41,16 +45,27 @@ class FileSystemWatcherWin : public FileSystemWatcherInterface {
   void Clear() override;
 
  private Q_SLOTS:
-  // A worker dropped a single watch (directory removed); forget the path so it can be re-added.
   void WatchDropped(const QString &path);
-  // A worker thread terminated (e.g. an unrecoverable wait failure):
-  // Forget all its watches and discard the thread, so its paths can be re-added and its slot isn't picked for new watches.
   void ThreadFinished();
 
  private:
+  struct Volume;
+  using VolumePtr = SharedPtr<Volume>;
+
+  VolumePtr GetVolume(const QString &native_path);
+  void ReleaseVolume(Volume *volume);
+  void RestoreVolume(const QString &volume_name);
+  void RemoveVolume(const QString &volume_name);
+  void RemoveKeys(const QStringList &keys);
+  void RemoveThreadIfEmpty(FileSystemWatcherWinThread *thread);
+
+  QMap<QString, VolumePtr> volumes_;
+
+  QMutex mutex_;
   QList<FileSystemWatcherWinThread*> threads_;
   QMap<QString, FileSystemWatcherWinThread*> thread_from_path_;
   QMap<QString, QString> original_path_from_key_;
+  QMap<QString, VolumePtr> volume_from_key_;
 };
 
 #endif  // FILESYSTEMWATCHERWIN_H

@@ -29,7 +29,6 @@
 #include <QtGlobal>
 #include <QObject>
 #include <QWidget>
-#include <QMap>
 #include <QPointer>
 #include <QString>
 #include <QImage>
@@ -70,18 +69,13 @@ class OSDPretty : public QWidget {
   explicit OSDPretty(const Mode mode, QWidget *parent = nullptr);
   ~OSDPretty() override;
 
-  bool IsTransparencyAvailable() const;
-
-  // Wayland compositors don't let windows position themselves, so on Wayland the OSD is shown as a layer shell surface, which not all compositors support.
   static bool IsLayerShellAvailable();
 
   void SetMessage(const QString &summary, const QString &message, const QImage &image);
   void ShowMessage(const QString &summary, const QString &message, const QImage &image);
 
-  // Popup duration in milliseconds.  Only used in Mode::Popup.
   void set_popup_duration(const int msec);
 
-  // These will get overwritten when ReloadSettings() is called
   void set_foreground_color(const QRgb color);
   void set_background_color(const QRgb color);
   void set_background_opacity(const qreal opacity);
@@ -96,13 +90,10 @@ class OSDPretty : public QWidget {
   bool disable_duration() const { return disable_duration_; }
   bool fading() const { return fading_enabled_; }
 
-  // When the user has been moving the popup, use these to get its current position and screen.
-  // Note that these return invalid values if the popup is hidden.
   QScreen *current_screen() const;
   QScreen *current_screen(const QPoint pos) const;
   QPoint current_pos() const;
 
-  // QWidget
   void setVisible(bool visible) override;
 
   bool toggle_mode() const { return toggle_mode_; }
@@ -115,6 +106,7 @@ class OSDPretty : public QWidget {
   void ReloadSettings();
 
  protected:
+  bool event(QEvent *e) override;
   void paintEvent(QPaintEvent *e) override;
   void enterEvent(QEnterEvent *e) override;
   void leaveEvent(QEvent *e) override;
@@ -124,20 +116,28 @@ class OSDPretty : public QWidget {
   void mouseReleaseEvent(QMouseEvent *e) override;
 
  private:
+  bool IsTransparencyAvailable() const;
   void Reposition();
   void UpdateMaximumSize();
+  void UpdateIcon();
   void SetOpacity(const qreal opacity);
 #ifdef HAVE_LAYERSHELLQT
   void InitLayerShell();
   void SetLayerShellPosition(QScreen *screen, const QPoint pos, const bool right_edge, const bool bottom_edge);
   void RecreateLayerShellSurface();
   void RecreatePlatformWindow();
+  void RecreateHiddenPlatformWindow();
   QPoint LayerShellPopupPos(const QRect geometry, const QPoint pos) const;
 #endif
   QRect PopupGeometry(QScreen *screen) const;
+  QPoint KeepOnScreen(const QRect geometry, const QPoint pos) const;
+  QPoint SnapToCenter(const QRect geometry, const QPoint pos) const;
+  void SetDragScreen(QScreen *screen);
   void Load();
 
   QRect BoxBorder() const;
+
+  static QScreen *ScreenByName(const QString &name);
 
  private Q_SLOTS:
   void FaderValueChanged(const qreal value);
@@ -151,7 +151,6 @@ class OSDPretty : public QWidget {
 
   Mode mode_;
 
-  // Settings loaded from Settings
   QColor foreground_color_;
   QColor background_color_;
   qreal background_opacity_;
@@ -159,41 +158,32 @@ class OSDPretty : public QWidget {
   QPoint popup_pos_;
   QPointer<QScreen> popup_screen_;
   QFont font_;
-  // The OSD is kept always on top until you click (no timer)
   bool disable_duration_;
 
-  // Cached pixmaps
-  QPixmap shadow_edge_[4];
-  QPixmap shadow_corner_[4];
   QPixmap background_;
 
-  // For dragging the OSD
+  QImage image_;
+
   QPoint original_window_pos_;
   QPoint drag_start_pos_;
 
 #ifdef HAVE_LAYERSHELLQT
-  // The layer shell surface on Wayland, it is positioned by its position on the screen, since the position of the window and the global mouse position are not known.
   LayerShellQt::Window *layer_shell_window_;
   QPoint layer_shell_pos_;
   QPointer<QScreen> layer_shell_committed_screen_;
   QPoint layer_shell_committed_pos_;
   QGraphicsOpacityEffect *opacity_effect_;
   bool layer_shell_dragging_;
+  bool recreate_platform_window_queued_;
 #endif
 
-  // For timeout of notification
-  // The duration is kept separately from the interval of the timer, since the timer is also started with the remaining time when the surface is created again.
   QTimer *timeout_;
   std::chrono::milliseconds popup_duration_;
 
-  // For fading
   bool fading_enabled_;
   QTimeLine *fader_;
 
-  // Toggling requested, we have to show or hide the OSD
   bool toggle_mode_;
-
-  QMap<QString, QPointer<QScreen>> screens_;
 };
 
 #endif  // OSDPRETTY_H

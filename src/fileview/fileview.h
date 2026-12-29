@@ -59,7 +59,6 @@ class FileView : public QWidget {
 
   void SetPath(const QString &path);
 
-  // Returns true when the path is the root or inside it, the paths are compared without resolving them, and case-insensitively on Windows.
   static bool PathIsInsideRoot(const QString &path, const QString &root);
   void SetTaskManager(SharedPtr<TaskManager> task_manager);
 
@@ -114,9 +113,12 @@ class FileView : public QWidget {
       State() : scroll_pos(-1) {}
 
       QString path;
-      QModelIndex index;
+      QString selected_path;
       int scroll_pos;
     };
+
+    void SaveSelection(State &state) const;
+    void RestoreSelection(const State &state) const;
 
     FileView *view_;
     State old_state_;

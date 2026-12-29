@@ -60,7 +60,6 @@ class RadioModel : public SimpleTreeModel<RadioItem> {
     RoleCount
   };
 
-  // QAbstractItemModel
   Qt::ItemFlags flags(const QModelIndex &idx) const override;
   QVariant data(const QModelIndex &idx, int role) const override;
   QStringList mimeTypes() const override;
@@ -68,7 +67,6 @@ class RadioModel : public SimpleTreeModel<RadioItem> {
 
   QVariant data(const RadioItem *item, int role) const;
 
-  // Replaces the channels, only the services with changed channels are updated, so the rest of the tree is left as it is.
   void SetChannels(const RadioChannelList &channels);
   void AddChannels(const RadioChannelList &channels);
   QList<Song::Source> sources() const { return container_nodes_.keys(); }
@@ -76,7 +74,7 @@ class RadioModel : public SimpleTreeModel<RadioItem> {
  private:
   bool IsPlayable(const QModelIndex &idx) const;
   bool CompareItems(const RadioItem *a, const RadioItem *b) const;
-  void GetChildSongs(RadioItem *item, QList<QUrl> *urls, SongList *songs) const;
+  void GetChildSongs(RadioItem *item, QList<QUrl> &urls, SongList &songs) const;
   SongList GetChildSongs(const QModelIndexList &indexes) const;
   SongList GetChildSongs(const QModelIndex &idx) const;
   QString ChannelIconPixmapCacheKey(const QModelIndex &idx) const;

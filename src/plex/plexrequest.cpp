@@ -19,6 +19,7 @@
 
 #include "config.h"
 
+#include <algorithm>
 #include <utility>
 
 #include <QObject>
@@ -47,6 +48,7 @@
 #include "utilities/strutils.h"
 #include "utilities/coverutils.h"
 #include "utilities/imageutils.h"
+#include "utilities/mimeutils.h"
 #include "constants/timeconstants.h"
 #include "plexservice.h"
 #include "plexurlhandler.h"
@@ -338,7 +340,7 @@ void PlexRequest::ParseSong(const QJsonObject &object_metadata) {
   song.set_valid(true);
 
   // Only raise the incremental sync watermark for songs that were actually added, otherwise a song failing validation would be skipped by all future incremental syncs.
-  newest_updated_at_ = qMax(newest_updated_at_, qMax(created, updated));
+  newest_updated_at_ = std::max(newest_updated_at_, std::max(created, updated));
 
   songs_.insert(song.song_id(), song);
   rejected_song_ids_.remove(song.song_id());
@@ -409,6 +411,7 @@ qsizetype ThumbIndex(const QString &path) {
 
 }  // namespace
 
+// Returns the image ID from the thumb path of a Plex cover URL, which is used in the cache filename, or an empty string if it's not a Plex cover URL.
 QString PlexRequest::CoverImageId(const QUrl &cover_url) {
 
   if (!cover_url.isValid() || cover_url.isLocalFile()) return QString();
@@ -445,6 +448,7 @@ QUrl ServerUrlWithoutQuery(const QUrl &server_url) {
 
 }  // namespace
 
+// Returns the cover URL for the thumb path on the server, without a query, so it never includes an access token.
 QUrl PlexRequest::CoverUrl(const QUrl &server_url, const QString &thumb) {
 
   QUrl cover_url = ServerUrlWithoutQuery(server_url);
@@ -453,6 +457,7 @@ QUrl PlexRequest::CoverUrl(const QUrl &server_url, const QString &thumb) {
 
 }
 
+// Updates a saved cover URL to the current server, for a cover which was not downloaded, or a downloaded cover which is not in the cache anymore.
 QUrl PlexRequest::CoverUrlForServer(const QUrl &cover_url, const QUrl &server_url) {
 
   if (cover_url.isLocalFile()) {
@@ -477,6 +482,7 @@ QUrl PlexRequest::CoverUrlForServer(const QUrl &cover_url, const QUrl &server_ur
 
 }
 
+// Returns the cache directory for the covers of the server, each server has its own directory, since different servers can have the same thumb paths.
 QString PlexRequest::CoverCacheDir(const QString &server_machine_identifier, const QUrl &server_url) {
 
   // A server selected in the settings is identified by its machine identifier, a manually configured server only by its address.
@@ -506,7 +512,7 @@ void PlexRequest::AddAlbumCoverRequest(const Song &song) {
   AlbumCoverRequest request;
   request.image_id = image_id;
   request.url = cover_url;
-  request.filename = cover_path + QLatin1Char('/') + CoverUtils::CoverFilenameFromSource(Song::Source::Plex, cover_url, song.effective_albumartist(), song.album(), image_id, u"jpg"_s);
+  request.filename = cover_path + QLatin1Char('/') + CoverUtils::CoverFilenameFromSource(Song::Source::Plex, cover_url, song.effective_albumartist(), song.album(), song.disc(), image_id, u"jpg"_s);
 
   // The cover is already in the cache, so reuse it instead of downloading it on every sync.
   if (QFile::exists(request.filename)) {
@@ -577,11 +583,8 @@ void PlexRequest::AlbumCoverReceived(QNetworkReply *reply, const AlbumCoverReque
     return;
   }
 
-  QString mimetype = reply->header(QNetworkRequest::ContentTypeHeader).toString();
-  if (mimetype.contains(u';')) {
-    mimetype = mimetype.left(mimetype.indexOf(u';'));
-  }
-  if (!ImageUtils::SupportedImageMimeTypes().contains(mimetype, Qt::CaseInsensitive) && !ImageUtils::SupportedImageFormats().contains(mimetype, Qt::CaseInsensitive)) {
+  const QString mimetype = Utilities::MimeTypeFromContentType(reply->header(QNetworkRequest::ContentTypeHeader).toString());
+  if (!ImageUtils::IsSupportedImageType(mimetype)) {
     qLog(Warning) << "Plex: Unsupported mimetype for image reader" << mimetype << "for" << Utilities::UrlForLog(request.url);
     album_covers_requests_sent_.remove(request.image_id);
     return;

@@ -33,12 +33,13 @@
 
 #include "includes/scoped_ptr.h"
 #include "includes/shared_ptr.h"
+#include "core/song.h"
 
 class QThread;
 
 class TaskManager;
 class ApplicationImpl;
-class TagReaderClient;
+class TaggerClient;
 class Database;
 class AudioDeviceListers;
 class UrlHandlers;
@@ -54,8 +55,8 @@ class DeviceManager;
 class CoverProviders;
 class AlbumCoverLoader;
 class CurrentAlbumCoverLoader;
-class CoverProviders;
 class LyricsProviders;
+class StreamingService;
 class StreamingServices;
 class RadioServices;
 #ifdef HAVE_MOODBAR
@@ -75,7 +76,7 @@ class Application : public QObject {
   explicit Application(QObject *parent = nullptr);
   ~Application() override;
 
-  SharedPtr<TagReaderClient> tagreader_client() const;
+  SharedPtr<TaggerClient> tagger_client() const;
   SharedPtr<Database> database() const;
   SharedPtr<TaskManager> task_manager() const;
   SharedPtr<Player> player() const;
@@ -112,6 +113,8 @@ class Application : public QObject {
 #endif
 
   SharedPtr<AudioScrobbler> scrobbler() const;
+
+  SharedPtr<StreamingService> CreateStreamingService(const Song::Source source) const;
 
   void Exit();
 

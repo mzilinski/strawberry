@@ -26,41 +26,31 @@
 #include <QStringList>
 #include <QUrl>
 #include <QMetaObject>
-
-#include "core/song.h"
+#include <QSize>
+#include <QLocale>
 
 namespace Utilities {
 
-QString PrettySize(const quint64 bytes);
+QString PrettySize(const quint64 bytes, const QLocale &locale = QLocale());
 QString PrettySize(const QSize size);
 
-// Get the path without the filename extension
 QString PathWithoutFilenameExtension(const QString &filename);
 QString FiddleFileExtension(const QString &filename, const QString &new_extension);
 
-// Replaces some HTML entities with their normal characters.
 QString DecodeHtmlEntities(const QString &text);
 
-// Shortcut for getting a Qt-aware enum value as a string.
-// Pass in the QMetaObject of the class that owns the enum, the string name of the enum and a valid value from that enum.
 const char *EnumToString(const QMetaObject &meta, const char *name, int value);
 
 QStringList Prepend(const QString &text, const QStringList &list);
 QStringList Updateify(const QStringList &list);
 
-QString ReplaceMessage(const QString &message, const Song &song, const QString &newline, const bool html_escaped = false);
-QString ReplaceVariable(const QString &variable, const Song &song, const QString &newline, const bool html_escaped = false);
-
 QString StringListToHTML(const QStringList &string_list);
 
-// A URL without its user info and query, which can contain credentials, for example an access token in a stream URL.
 QString UrlForLog(const QUrl &url);
 QString UrlForLog(const QByteArray &url);
 
-// Text with the URLs in it without their user info and query, for example an error message from GStreamer.
 QString RedactUrls(const QString &text);
 
-// Text with the given URL in it without its user info and query, also when the query has spaces, for example the error string of a network reply, then also with other URLs redacted.
 QString RedactUrls(const QString &text, const QUrl &url);
 
 }  // namespace Utilities

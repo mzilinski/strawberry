@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <utility>
 
+#include <QChar>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -37,6 +38,8 @@ namespace Utilities {
 
 using namespace Qt::Literals::StringLiterals;
 
+// Parses LRC into lines sorted by time, with lines that have multiple timestamps expanded and the offset tag applied.
+// Returns an empty list for empty input, and std::nullopt if the LRC is invalid.
 std::optional<LRCLines> ParseLRC(const QString &lrc) {
 
   // LRC lines can have multiple leading timestamps, which can be separated by whitespace, e.g. "[00:12.34] [01:23.45] Chorus line".
@@ -59,7 +62,12 @@ std::optional<LRCLines> ParseLRC(const QString &lrc) {
   static const QRegularExpression regex_line_break(u"\\r\\n|\\n|\\r"_s);
   const QStringList lines = lrc.split(regex_line_break);
   for (const QString &line : lines) {
-    QString text = line;
+    // Whitespace and a byte order mark before the timestamps are skipped, for example indented lines, or a byte order mark that was not removed when the file was decoded.
+    qsizetype text_start = 0;
+    while (text_start < line.size() && (line.at(text_start).isSpace() || line.at(text_start) == QChar(QChar::ByteOrderMark))) {
+      ++text_start;
+    }
+    QString text = line.mid(text_start);
     QList<qint64> times;
     QRegularExpressionMatch match = regex_timestamp.match(text);
     while (match.hasMatch()) {
@@ -134,6 +142,7 @@ std::optional<LRCLines> ParseLRC(const QString &lrc) {
 
 }
 
+// Returns the filename of the LRC file next to the media file, the existing one if there is one, otherwise the one to create.
 QString LRCFilename(const QString &media_filename) {
 
   // The collection watcher matches the extension case insensitively, so look for an existing file with the extension in any case, otherwise a second file could be created next to it.

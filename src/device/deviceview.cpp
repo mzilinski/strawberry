@@ -55,7 +55,9 @@
 #include "core/mergedproxymodel.h"
 #include "core/mimedata.h"
 #include "core/musicstorage.h"
+#include "core/treesortfilterproxymodel.h"
 #include "utilities/colorutils.h"
+#include "utilities/modelutils.h"
 #include "organize/organizedialog.h"
 #include "organize/organizeerrordialog.h"
 #include "collection/collectiondirectorymodel.h"
@@ -190,7 +192,6 @@ DeviceView::DeviceView(QWidget *parent)
       delete_action_(nullptr) {
 
   setItemDelegate(new DeviceItemDelegate(this));
-  SetExpandOnReset(false);
   setAttribute(Qt::WA_MacShowFocusRect, false);
   setHeaderHidden(true);
   setAllColumnsShowFocus(true);
@@ -202,12 +203,12 @@ DeviceView::DeviceView(QWidget *parent)
 DeviceView::~DeviceView() = default;
 
 void DeviceView::Init(const SharedPtr<TaskManager> task_manager,
-                      const SharedPtr<TagReaderClient> tagreader_client,
+                      const SharedPtr<TaggerClient> tagger_client,
                       const SharedPtr<DeviceManager> device_manager,
                       CollectionDirectoryModel *collection_directory_model) {
 
   task_manager_ = task_manager;
-  tagreader_client_ = tagreader_client;
+  tagger_client_ = tagger_client;
   device_manager_ = device_manager;
 
   QObject::connect(&*device_manager_, &DeviceManager::DeviceConnected, this, &DeviceView::DeviceConnected);
@@ -223,11 +224,9 @@ void DeviceView::Init(const SharedPtr<TaskManager> task_manager,
   merged_model_->setSourceModel(sort_model_);
   setModel(merged_model_);
 
-  QObject::connect(merged_model_, &MergedProxyModel::SubModelReset, this, &AutoExpandingTreeView::RecursivelyExpandSlot);
-
   properties_dialog_->Init(device_manager_);
 
-  organize_dialog_ = make_unique<OrganizeDialog>(task_manager, tagreader_client, nullptr, this);
+  organize_dialog_ = make_unique<OrganizeDialog>(task_manager, tagger_client, nullptr, this);
   organize_dialog_->SetCollectionDirectoryModel(collection_directory_model);
   organize_dialog_->SetDestinationModel(collection_directory_model);
 
@@ -326,9 +325,10 @@ void DeviceView::DeviceConnected(const QModelIndex &idx) {
   QModelIndex sort_idx = sort_model_->mapFromSource(idx);
   if (!sort_idx.isValid()) return;
 
-  QSortFilterProxyModel *sort_model = new QSortFilterProxyModel(device->collection_model());
+  QSortFilterProxyModel *sort_model = new TreeSortFilterProxyModel(device->collection_model());
   sort_model->setSourceModel(device->collection_model());
   sort_model->setSortRole(CollectionModel::Role_SortText);
+  sort_model->setSortLocaleAware(true);
   sort_model->setDynamicSortFilter(true);
   sort_model->sort(0);
   merged_model_->AddSubModel(sort_idx, sort_model);
@@ -385,19 +385,49 @@ void DeviceView::mouseDoubleClickEvent(QMouseEvent *e) {
 
 }
 
-SongList DeviceView::GetSelectedSongs() const {
+// Returns the songs of each device in the order they are shown, a song is only included once, also when both the song and a container of the song are selected.
+DeviceView::DeviceSongsList DeviceView::GetDeviceSongs(const MergedProxyModel *merged_model, const QModelIndexList &merged_indexes) {
 
-  const QModelIndexList selected_merged_indexes = selectionModel()->selectedRows();
-  SongList songs;
-  for (const QModelIndex &merged_index : selected_merged_indexes) {
-    QModelIndex collection_index = MapToCollection(merged_index);
-    if (!collection_index.isValid()) continue;
+  QList<const CollectionModel*> collections;
+  QList<QModelIndex> device_indexes;
+  QList<QModelIndexList> collection_indexes;
+  const QModelIndexList sorted_merged_indexes = Utilities::IndexesInTreeOrder(merged_indexes);
+  for (const QModelIndex &merged_index : sorted_merged_indexes) {
+    const QModelIndex sort_model_index = merged_model->mapToSource(merged_index);
+    const QSortFilterProxyModel *sort_model = qobject_cast<const QSortFilterProxyModel*>(sort_model_index.model());
+    if (!sort_model) continue;
 
-    const CollectionModel *collection = qobject_cast<const CollectionModel*>(collection_index.model());
+    const CollectionModel *collection = qobject_cast<const CollectionModel*>(sort_model->sourceModel());
     if (!collection) continue;
 
-    songs << collection->GetChildSongs(collection_index);
+    qsizetype i = collections.indexOf(collection);
+    if (i == -1) {
+      i = collections.count();
+      collections << collection;
+      device_indexes << merged_model->FindSourceParent(merged_index);
+      collection_indexes << QModelIndexList();
+    }
+    collection_indexes[i] << sort_model->mapToSource(sort_model_index);
   }
+
+  DeviceSongsList device_songs_list;
+  device_songs_list.reserve(collections.count());
+  for (qsizetype i = 0; i < collections.count(); ++i) {
+    device_songs_list << DeviceSongs{device_indexes.at(i), collections.at(i)->GetChildSongs(collection_indexes.at(i))};
+  }
+
+  return device_songs_list;
+
+}
+
+SongList DeviceView::GetSelectedSongs() const {
+
+  SongList songs;
+  const DeviceSongsList device_songs_list = GetDeviceSongs(merged_model_, selectionModel()->selectedRows());
+  for (const DeviceSongs &device_songs : device_songs_list) {
+    songs << device_songs.songs;
+  }
+
   return songs;
 
 }
@@ -405,35 +435,28 @@ SongList DeviceView::GetSelectedSongs() const {
 DeviceView::StorageSongsList DeviceView::GetSelectedSongsByStorage() const {
 
   StorageSongsList storage_songs_list;
-  const QModelIndexList selected_merged_indexes = selectionModel()->selectedRows();
-  for (const QModelIndex &merged_index : selected_merged_indexes) {
-    const QModelIndex collection_index = MapToCollection(merged_index);
-    if (!collection_index.isValid()) continue;
-
-    const CollectionModel *collection = qobject_cast<const CollectionModel*>(collection_index.model());
-    if (!collection) continue;
-
-    const QModelIndex device_index = FindParentDevice(merged_index);
-    if (!device_index.isValid()) continue;
-
-    AddStorageSongs(&storage_songs_list, device_index.data(MusicStorage::Role_Storage).value<SharedPtr<MusicStorage>>(), collection->GetChildSongs(collection_index));
+  const DeviceSongsList device_songs_list = GetDeviceSongs(merged_model_, selectionModel()->selectedRows());
+  for (const DeviceSongs &device_songs : device_songs_list) {
+    AddStorageSongs(storage_songs_list, device_songs.device_index.data(MusicStorage::Role_Storage).value<SharedPtr<MusicStorage>>(), device_songs.songs);
   }
+
   return storage_songs_list;
 
 }
 
-void DeviceView::AddStorageSongs(StorageSongsList *storage_songs_list, const SharedPtr<MusicStorage> &storage, const SongList &songs) {
+// Adds the songs to the songs of the storage in the list, there's one entry for each storage.
+void DeviceView::AddStorageSongs(StorageSongsList &storage_songs_list, const SharedPtr<MusicStorage> &storage, const SongList &songs) {
 
   if (!storage || songs.isEmpty()) return;
 
-  for (StorageSongs &storage_songs : *storage_songs_list) {
+  for (StorageSongs &storage_songs : storage_songs_list) {
     if (storage_songs.storage == storage) {
       storage_songs.songs << songs;
       return;
     }
   }
 
-  storage_songs_list->append(StorageSongs{storage, songs});
+  storage_songs_list.append(StorageSongs{storage, songs});
 
 }
 
@@ -502,8 +525,12 @@ void DeviceView::Organize() {
   organize_dialog_->SetSourceRoots(source_roots);
 
   organize_dialog_->SetCopy(true);
-  organize_dialog_->SetFilenames(filenames);
-  organize_dialog_->show();
+  if (organize_dialog_->SetFilenames(filenames)) {
+    organize_dialog_->show();
+  }
+  else {
+    organize_dialog_->ShowNoSongsWarning();
+  }
 
 }
 
@@ -520,9 +547,4 @@ void DeviceView::DeleteFinished(const SongList &songs_with_errors, const QString
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->Show(OrganizeErrorDialog::OperationType::Delete, songs_with_errors, log);
 
-}
-
-bool DeviceView::CanRecursivelyExpand(const QModelIndex &idx) const {
-  // Never expand devices
-  return idx.parent().isValid();
 }

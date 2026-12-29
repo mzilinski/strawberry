@@ -32,6 +32,8 @@ class AlsaPCMAudioDeviceLister : public AudioDeviceLister {
   bool Initialize() override { return true; }
   EngineDeviceList ListDevices() override;
 
+  static bool IsOutput(const char *hint_io);
+
  private:
   Q_DISABLE_COPY(AlsaPCMAudioDeviceLister)
 };

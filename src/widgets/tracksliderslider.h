@@ -35,7 +35,6 @@ class QEnterEvent;
 
 class TrackSliderPopup;
 
-// It's the slider inside the TrackSliderSlider
 class TrackSliderSlider : public QSlider {
   Q_OBJECT
 
@@ -63,7 +62,9 @@ class TrackSliderSlider : public QSlider {
   void RangeChanged(const int range_minimum, const int range_maximum);
 
  private:
-  // Units are eighths of a degree
+  QString DeltaTimeText() const;
+
+ private:
   static const int WHEEL_ROTATION_TO_SEEK = 120;
 
   TrackSliderPopup *popup_;

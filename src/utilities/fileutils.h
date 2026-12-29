@@ -21,33 +21,61 @@
 #ifndef FILEUTILS_H
 #define FILEUTILS_H
 
+#include <optional>
+
 #include <QtGlobal>
+#include <QByteArray>
 #include <QString>
+#include <QFileDevice>
 
 class QIODevice;
 class QFile;
+class QFileInfo;
 
 namespace Utilities {
+
+#ifdef Q_OS_WIN32
+QString LongNativePath(const QString &path);
+#endif
 
 QByteArray ReadDataFromFile(const QString &filename);
 bool Copy(QIODevice *source, QIODevice *destination);
 bool CopyRecursive(const QString &source, const QString &destination);
-bool RemoveRecursive(const QString &path);
+bool RemoveRecursive(const QString &path, QString &error);
+bool RemoveFileAlsoReadOnly(const QString &filename, QString &error);
+bool RemoveFileAlsoReadOnly(const QString &filename);
+std::optional<QFileDevice::Permissions> FilePermissions(const QString &filename);
+std::optional<QFileDevice::Permissions> FilePermissions(const QFileDevice &file);
 bool FilenameOnGVFS(const QString &filename);
+bool IsWindowsReservedFilename(const QString &filename);
+QString RemoveInvalidFilenamePrefix(QString filename);
 bool CopyFileContents(const QString &source, const QString &destination);
-// Copies the contents of the open source file to the open destination file, and writes it to the storage, so write errors are reported, also the deferred ones.
 bool CopyFileContents(QFile *source_file, QFile *destination_file);
+bool CopyFileData(QFile *source_file, QFileDevice *destination_file);
 
-// Returns true when the existing directories are the same directory on the filesystem, also when their paths differ in case or links.
 bool IsSameDirectory(const QString &directory1, const QString &directory2);
 
-// Returns true when the existing file or directory is inside the existing directory, but not the directory itself.
-// The path is resolved first, then its parent directories are compared with the directory with IsSameDirectory().
-bool PathIsInsideDirectory(const QString &path, const QString &directory);
+QByteArray DirectoryKey(const QString &directory);
 
-// Returns the modification time of the file in milliseconds, 0 if it does not exist.
-// Milliseconds rather than seconds, so changes within the same second can be detected on filesystems with a finer timestamp resolution.
+bool PathIsInsideDirectory(const QString &path, const QString &directory);
+bool PathIsSameOrInsideDirectory(const QString &path, const QString &directory);
+
+bool PathInDirectory(const QString &path, const QString &directory_path);
+
+bool FilesHaveSameContents(const QString &filename1, const QString &filename2);
+
+QByteArray FileSha1(const QString &filename);
+
+enum class FileIdentity {
+  Different,
+  Same,
+  Unknown,
+};
+
+FileIdentity CompareFiles(const QString &filename1, const QString &filename2);
+
 qint64 FileMtimeMsec(const QString &filename);
+qint64 FileMtimeMsec(const QFileInfo &fileinfo);
 
 }  // namespace Utilities
 

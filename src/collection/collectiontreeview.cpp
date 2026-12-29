@@ -56,6 +56,7 @@
 
 using namespace Qt::Literals::StringLiterals;
 
+// A total song count of -1 means the count is not known yet, so the collection is not shown as empty until it is received.
 CollectionTreeView::CollectionTreeView(QWidget *parent, const int total_song_count)
     : AutoExpandingTreeView(parent),
       collection_model_(nullptr),
@@ -120,6 +121,7 @@ QSortFilterProxyModel *CollectionTreeView::filter_model() const {
 
 }
 
+// Whether the collection model only shows the loading indicator, between the two resets of reloading it.
 bool CollectionTreeView::IsLoading() const {
 
   if (!collection_model_ || collection_model_->rowCount(QModelIndex()) != 1) return false;
@@ -315,6 +317,7 @@ void CollectionTreeView::OpenInNewPlaylist() {
 
 }
 
+// The containers are found again by their keys, the sort texts have no punctuation, so different containers can have the same sort text, like "AC/DC" and "ACDC", and it's empty for a name like "!!!".
 void CollectionTreeView::SaveFocus() {
 
   if (!filter_model() || !collection_model_) return;
@@ -344,7 +347,7 @@ void CollectionTreeView::SaveFocus() {
 
     case CollectionItem::Type::Container:
     case CollectionItem::Type::Divider:{
-      last_selected_container_ = SavedContainer(model()->data(current, CollectionModel::Role_SortText).toString(), model()->data(current, CollectionModel::Role_ContainerType).toInt());
+      last_selected_container_ = SavedContainer(model()->data(current, CollectionModel::Role_ContainerKey).toString(), model()->data(current, CollectionModel::Role_ContainerType).toInt());
       last_selected_container_expanded_ = isExpanded(current);
       break;
     }
@@ -355,14 +358,14 @@ void CollectionTreeView::SaveFocus() {
 
   // Save the containers above the current item, from the top level down.
   for (QModelIndex parent = model()->parent(current); parent.isValid(); parent = model()->parent(parent)) {
-    last_selected_path_.prepend(SavedContainer(model()->data(parent, CollectionModel::Role_SortText).toString(), model()->data(parent, CollectionModel::Role_ContainerType).toInt()));
+    last_selected_path_.prepend(SavedContainer(model()->data(parent, CollectionModel::Role_ContainerKey).toString(), model()->data(parent, CollectionModel::Role_ContainerType).toInt()));
   }
 
 }
 
 void CollectionTreeView::RestoreFocus() {
 
-  if (last_selected_container_.sort_text.isEmpty() && last_selected_song_.url().isEmpty()) {
+  if (last_selected_container_.container_key.isEmpty() && last_selected_song_.url().isEmpty()) {
     restore_focus_pending_ = false;
     return;
   }
@@ -406,6 +409,7 @@ void CollectionTreeView::TryRestoreFocus() {
 
 }
 
+// Whether the saved containers are on the same levels with the current grouping.
 bool CollectionTreeView::SavedPathMatchesGrouping() const {
 
   const CollectionModel::Grouping grouping = collection_model_->GetGroupBy();
@@ -494,18 +498,17 @@ bool CollectionTreeView::RestoreLevelFocus(const QModelIndex &parent, const qsiz
 
       case CollectionItem::Type::Container:
       case CollectionItem::Type::Divider:{
-        const QString text = model()->data(current, CollectionModel::Role_SortText).toString();
+        const QString container_key = model()->data(current, CollectionModel::Role_ContainerKey).toString();
         const int container_type = model()->data(current, CollectionModel::Role_ContainerType).toInt();
         if (at_current_level) {
-          if (!last_selected_container_.sort_text.isEmpty() && last_selected_container_.sort_text == text && last_selected_container_.container_type == container_type) {
+          if (!last_selected_container_.container_key.isEmpty() && last_selected_container_.container_key == container_key && last_selected_container_.container_type == container_type) {
             setExpanded(current, last_selected_container_expanded_);
             setCurrentIndex(current);
             return true;
           }
         }
-        else if (last_selected_path_.at(level).sort_text == text && last_selected_path_.at(level).container_type == container_type) {
+        else if (last_selected_path_.at(level).container_key == container_key && last_selected_path_.at(level).container_type == container_type) {
           expand(current);
-          // Several containers can have the same text (happens with "unknown" all the time), so if the item is not found below this one, try the next.
           if (RestoreLevelFocus(current, level + 1)) {
             return true;
           }
@@ -549,10 +552,20 @@ void CollectionTreeView::SearchForThis() {
     case CollectionItem::Type::Container:{
       CollectionItem *item = collection_model_->IndexToItem(idx);
       if (!item) return;
+      if (item->parent && item->parent->compilation_artist_node_ == item) {
+        search = u"compilation:1"_s;
+        break;
+      }
       const CollectionModel::GroupBy group_by = collection_model_->GetGroupBy()[item->container_level];
       while (!item->children.isEmpty()) {
         item = item->children.constFirst();
       }
+
+      // The container is searched with the equal operator, which also finds the songs without the tag for an unknown container, the default operator ignores an empty value, and would find other containers which contain the text.
+      // Returns a QString, the string builder of the concatenation would refer to the temporary strings, which are destroyed when the lambda returns.
+      const auto text_search = [](const QString &column, const QString &text) -> QString {
+        return column + u":="_s + FilterParser::QuoteValue(text);
+      };
 
       // Songs without a year are grouped together with songs with year 0 or less, so search for those instead of the year itself.
       const auto year_search = [](const QString &column, const int year) {
@@ -561,22 +574,25 @@ void CollectionTreeView::SearchForThis() {
 
       switch (group_by) {
         case CollectionModel::GroupBy::AlbumArtist:
-          search = u"albumartist:"_s + FilterParser::QuoteValue(item->metadata.effective_albumartist());
+          search = text_search(u"albumartist"_s, item->metadata.effective_albumartist());
           break;
         case CollectionModel::GroupBy::Artist:
-          search = u"artist:"_s + FilterParser::QuoteValue(item->metadata.artist());
+          search = text_search(u"artist"_s, item->metadata.artist());
           break;
         case CollectionModel::GroupBy::Album:
         case CollectionModel::GroupBy::AlbumDisc:
-          search = u"album:"_s + FilterParser::QuoteValue(item->metadata.album());
+          search = text_search(u"album"_s, item->metadata.album());
           break;
         case CollectionModel::GroupBy::YearAlbum:
         case CollectionModel::GroupBy::YearAlbumDisc:
-          search = year_search(u"year"_s, item->metadata.year()) + u" album:"_s + FilterParser::QuoteValue(item->metadata.album());
+          search = year_search(u"year"_s, item->metadata.year()) + u' ' + text_search(u"album"_s, item->metadata.album());
           break;
         case CollectionModel::GroupBy::OriginalYearAlbum:
         case CollectionModel::GroupBy::OriginalYearAlbumDisc:
-          search = year_search(u"originalyear"_s, item->metadata.effective_originalyear()) + u" album:"_s + FilterParser::QuoteValue(item->metadata.album());
+          search = year_search(u"originalyear"_s, item->metadata.effective_originalyear()) + u' ' + text_search(u"album"_s, item->metadata.album());
+          break;
+        case CollectionModel::GroupBy::Disc:
+          search = item->metadata.disc() > 1 ? QStringLiteral("disc:%1").arg(item->metadata.disc()) : u"disc:<=1"_s;
           break;
         case CollectionModel::GroupBy::Year:
           search = year_search(u"year"_s, item->metadata.year());
@@ -585,16 +601,29 @@ void CollectionTreeView::SearchForThis() {
           search = year_search(u"originalyear"_s, item->metadata.effective_originalyear());
           break;
         case CollectionModel::GroupBy::Genre:
-          search = u"genre:"_s + FilterParser::QuoteValue(item->metadata.genre());
+          search = text_search(u"genre"_s, item->metadata.genre());
           break;
         case CollectionModel::GroupBy::Composer:
-          search = u"composer:"_s + FilterParser::QuoteValue(item->metadata.composer());
+          search = text_search(u"composer"_s, item->metadata.composer());
           break;
         case CollectionModel::GroupBy::Performer:
-          search = u"performer:"_s + FilterParser::QuoteValue(item->metadata.performer());
+          search = text_search(u"performer"_s, item->metadata.performer());
           break;
         case CollectionModel::GroupBy::Grouping:
-          search = u"grouping:"_s + FilterParser::QuoteValue(item->metadata.grouping());
+          search = text_search(u"grouping"_s, item->metadata.grouping());
+          break;
+        case CollectionModel::GroupBy::FileType:
+          search = text_search(u"filetype"_s, item->metadata.TextForFiletype());
+          break;
+        case CollectionModel::GroupBy::Format:
+          search = text_search(u"filetype"_s, item->metadata.TextForFiletype());
+          if (item->metadata.samplerate() > 0) {
+            search += QStringLiteral(" samplerate:%1").arg(item->metadata.samplerate());
+            search += item->metadata.bitdepth() > 0 ? QStringLiteral(" bitdepth:%1").arg(item->metadata.bitdepth()) : u" bitdepth:<=0"_s;
+          }
+          else {
+            search += u" samplerate:<=0"_s;
+          }
           break;
         case CollectionModel::GroupBy::Samplerate:
           search = QStringLiteral("samplerate:%1").arg(item->metadata.samplerate());
@@ -638,6 +667,8 @@ void CollectionTreeView::scrollTo(const QModelIndex &idx, ScrollHint hint) {
 
 }
 
+// Returns Songs currently selected in the collection view.
+// Please note that the selection is recursive meaning that if for example an album is selected this will return all of it's songs.
 SongList CollectionTreeView::GetSelectedSongs() const {
 
   if (!filter_model() || !collection_model_ || !selectionModel()) return SongList();

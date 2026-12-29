@@ -28,30 +28,34 @@
 
 #include "includes/shared_ptr.h"
 #include "constants/subsonicsettings.h"
-#include "settings/settingspage.h"
+#include "settings/streamingsettingspage.h"
 #include "credentialsmanager/credentialsreply.h"
 
 class QEvent;
 class SettingsDialog;
-class SubsonicService;
+class StreamingService;
+class StreamingServices;
+class CredentialsManager;
 class Ui_SubsonicSettingsPage;
 
-class SubsonicSettingsPage : public SettingsPage {
+class SubsonicSettingsPage : public StreamingSettingsPage {
   Q_OBJECT
 
  public:
-  explicit SubsonicSettingsPage(SettingsDialog *dialog, const SharedPtr<SubsonicService> service, QWidget *parent = nullptr);
+  explicit SubsonicSettingsPage(SettingsDialog *dialog, const SharedPtr<StreamingServices> streaming_services, const SharedPtr<CredentialsManager> credentials_manager, QWidget *parent = nullptr);
   ~SubsonicSettingsPage() override;
 
   void Load() override;
   void Save() override;
+  bool IsChanged() const override;
 
   bool eventFilter(QObject *object, QEvent *event) override;
 
- Q_SIGNALS:
-  void Test(const QUrl &url, const QString &username, const QString &password, const SubsonicSettings::AuthMethod auth_method, const bool redirect = false);
+ protected:
+  void ConnectService(StreamingService *service) override;
 
  private Q_SLOTS:
+  void DeleteSongsClicked();
   void CheckboxDownloadAlbumCoversToggled(bool enabled);
   void TestClicked();
   void TestSuccess();
@@ -60,9 +64,22 @@ class SubsonicSettingsPage : public SettingsPage {
   void SavePasswordFinished();
 
  private:
+  bool PasswordBackendChanged() const;
+  void StartPasswordRead();
+  void SavePassword(const QString &password);
+
+ private:
   Ui_SubsonicSettingsPage *ui_;
-  const SharedPtr<SubsonicService> service_;
+  const SharedPtr<CredentialsManager> credentials_manager_;
   QString loaded_password_;
+  QString loaded_password_backend_;
+  QString previous_backend_password_;
+  QUrl read_password_server_url_;
+  QString read_password_username_;
+  QString saving_password_;
+  bool password_save_failed_;
+  QString unsaved_password_;
+  bool password_deleted_;
   CredentialsReplyPtr read_password_reply_;
   CredentialsReplyPtr save_password_reply_;
 };

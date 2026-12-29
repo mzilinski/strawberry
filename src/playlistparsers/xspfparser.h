@@ -37,14 +37,14 @@
 
 class QIODevice;
 class QXmlStreamReader;
-class TagReaderClient;
+class TaggerClient;
 class CollectionBackendInterface;
 
 class XSPFParser : public XMLParser {
   Q_OBJECT
 
  public:
-  explicit XSPFParser(const SharedPtr<TagReaderClient> tagreader_client, const SharedPtr<CollectionBackendInterface> collection_backend, QObject *parent = nullptr);
+  explicit XSPFParser(const SharedPtr<TaggerClient> tagger_client, const SharedPtr<CollectionBackendInterface> collection_backend, QObject *parent = nullptr);
 
   QString name() const override { return QStringLiteral("XSPF"); }
   QStringList file_extensions() const override { return QStringList() << QStringLiteral("xspf"); }
@@ -59,7 +59,6 @@ class XSPFParser : public XMLParser {
  private:
   Song ParseTrack(QXmlStreamReader *reader, const QDir &dir, const bool collection_lookup) const;
 
-  // Locations are URIs, a URL with a scheme, or a relative path which is percent encoded.
   static QString EncodeLocation(const QUrl &url, const QDir &dir, const PlaylistSettings::PathType path_type);
   static QString DecodeLocation(const QString &location, const QDir &dir);
 };

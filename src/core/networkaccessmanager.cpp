@@ -19,6 +19,8 @@
 
 #include "config.h"
 
+#include <algorithm>
+#include <iterator>
 #include <utility>
 
 #include <QtGlobal>
@@ -42,6 +44,17 @@
 #include "threadsafenetworkdiskcache.h"
 
 using namespace Qt::Literals::StringLiterals;
+
+namespace {
+
+// The headers the services are authenticated with.
+constexpr const char *kCredentialHeaders[] = { "Authorization", "X-Emby-Authorization", "X-Emby-Token", "X-Plex-Token", "X-User-Auth-Token" };
+
+bool HasCredentialHeader(const QNetworkRequest &network_request) {
+  return std::any_of(std::begin(kCredentialHeaders), std::end(kCredentialHeaders), [&network_request](const char *header) { return network_request.hasRawHeader(header); });
+}
+
+}  // namespace
 
 NetworkAccessManager::NetworkAccessManager(QObject *parent)
     : QNetworkAccessManager(parent),
@@ -112,6 +125,7 @@ void NetworkAccessManager::ReplyDone(QObject *reply) {
 
 }
 
+// Qt 6.5.10, 6.8.5, 6.9.2 and later cancel the saving of a reply in the cache when the reply is deleted.
 bool NetworkAccessManager::QtCancelsSavingOfDeletedReply(const QVersionNumber &qt_version) {
 
   if (qt_version >= QVersionNumber(6, 10, 0)) return true;
@@ -188,9 +202,15 @@ QNetworkReply *NetworkAccessManager::createRequest(Operation op, const QNetworkR
     new_network_request.setHeader(QNetworkRequest::ContentTypeHeader, u"application/x-www-form-urlencoded"_s);
   }
 
+  // The cache only uses the URL to find a reply, so a reply to a request with credentials could be used for another account, or after logging out, it's neither loaded from nor saved in the cache.
+  const bool has_credential_header = HasCredentialHeader(network_request);
+
   // Prefer the cache unless the caller has changed the setting already
   if (!network_request.attribute(QNetworkRequest::CacheLoadControlAttribute).isValid()) {
-    new_network_request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
+    new_network_request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, has_credential_header ? QNetworkRequest::AlwaysNetwork : QNetworkRequest::PreferCache);
+  }
+  if (has_credential_header && !network_request.attribute(QNetworkRequest::CacheSaveControlAttribute).isValid()) {
+    new_network_request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
   }
 
   if (new_network_request.transferTimeout() == 0) {

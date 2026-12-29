@@ -31,6 +31,7 @@
 #include <QList>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 #include <QKeySequence>
 
 #include "globalshortcutsbackend.h"
@@ -55,11 +56,15 @@ class GlobalShortcutsManager : public QWidget {
 
   const QMap<QString, Shortcut> &shortcuts() const { return shortcuts_; }
 
-  // Qt reports the play/pause media key as Key_MediaTogglePlayPause on Windows, it's replaced with Key_MediaPlay, the key of the default Play/Pause shortcut, so the same key is always the same key sequence.
   static QKeySequence NormalizeKeySequence(const QKeySequence &key_sequence);
 
-  // Returns the key sequences for the application wide shortcut of a normalized key sequence, with Key_MediaPlay it's also Key_MediaTogglePlayPause, so the play/pause key is caught in Strawberry windows on Windows.
   static QList<QKeySequence> ApplicationKeySequences(const QKeySequence &key_sequence);
+
+  static bool KeySequencesConflict(const QKeySequence &key_sequence1, const QKeySequence &key_sequence2);
+
+  static bool KeySequencesEqual(const QKeySequence &key_sequence1, const QKeySequence &key_sequence2);
+
+  static bool FirstKeysConflict(const QKeySequence &key_sequence1, const QKeySequence &key_sequence2);
 
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS) && defined(HAVE_DBUS)
   static bool IsKGlobalAccelAvailable();
@@ -75,6 +80,8 @@ class GlobalShortcutsManager : public QWidget {
 
   bool Register();
   void Unregister();
+
+  void MarkShortcutsChanged(const QStringList &ids);
 
  public Q_SLOTS:
   void ReloadSettings();
@@ -106,11 +113,15 @@ class GlobalShortcutsManager : public QWidget {
  private:
   void AddShortcut(Settings &s, const QString &id, const QString &name, std::function<void()> signal, const QKeySequence &default_key = QKeySequence(0));
   Shortcut AddShortcut(Settings &s, const QString &id, const QString &name, const QKeySequence &default_key);
+  void LoadKGlobalAccelPendingShortcutIds();
+  void RemoveKeysOfChangedShortcuts();
 
  private:
   QList<GlobalShortcutsBackend*> backends_;
   QList<GlobalShortcutsBackend::Type> backends_enabled_;
   QMap<QString, Shortcut> shortcuts_;
+  QStringList changed_shortcut_ids_;
+  QMap<QString, QKeySequence> pending_release_keys_;
 };
 
 #endif  // GLOBALSHORTCUTSMANAGER_H

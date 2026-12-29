@@ -45,15 +45,14 @@ class QThread;
 class QTimer;
 class QNetworkReply;
 class NetworkAccessManager;
-class TagReaderClient;
+class TaggerClient;
 
 class AlbumCoverLoader : public QObject {
   Q_OBJECT
 
  public:
-  explicit AlbumCoverLoader(const SharedPtr<TagReaderClient> tagreader_client, QObject *parent = nullptr);
+  explicit AlbumCoverLoader(const SharedPtr<TaggerClient> tagger_client, QObject *parent = nullptr);
 
-  // Stops loading covers, tasks not finished yet are not finished, and new tasks are not processed.
   void ExitAsync();
 
   quint64 LoadImageAsync(const AlbumCoverLoaderOptions &options, const Song &song);
@@ -61,7 +60,6 @@ class AlbumCoverLoader : public QObject {
   quint64 LoadImageAsync(const AlbumCoverLoaderOptions &options, const AlbumCoverImageResult &album_cover);
   quint64 LoadImageAsync(const AlbumCoverLoaderOptions &options, const QImage &image);
 
-  // Cancels the tasks, also the remote covers being loaded for them, the cancelled tasks are not finished.
   void CancelTask(const quint64 id);
   void CancelTasks(const QSet<quint64> &ids);
 
@@ -76,7 +74,6 @@ class AlbumCoverLoader : public QObject {
 
     quint64 id;
     bool success;
-    // Set on the thread of the loader when the task is cancelled while a remote cover is loaded.
     bool cancelled;
 
     AlbumCoverLoaderOptions options;
@@ -130,17 +127,15 @@ class AlbumCoverLoader : public QObject {
   void StartProcessTasks();
   void ProcessTasks();
   void LoadRemoteImageFinished(QNetworkReply *reply, AlbumCoverLoader::TaskPtr task, const AlbumCoverLoaderResult::Type result_type, const QUrl &cover_url);
-  // Aborts the remote covers being loaded for the tasks.
   void AbortRemoteImages(const QSet<quint64> &ids);
 
  private:
-  const SharedPtr<TagReaderClient> tagreader_client_;
+  const SharedPtr<TaggerClient> tagger_client_;
   const SharedPtr<NetworkAccessManager> network_;
   QTimer *timer_process_tasks_;
   std::atomic<bool> stop_requested_;
   QMutex mutex_load_image_async_;
   QQueue<TaskPtr> tasks_;
-  // The replies of the remote covers being loaded with their tasks, they're aborted when exiting, or when the task is cancelled.
   QHash<QNetworkReply*, TaskPtr> replies_;
   quint64 load_image_async_id_;
   QThread *original_thread_;

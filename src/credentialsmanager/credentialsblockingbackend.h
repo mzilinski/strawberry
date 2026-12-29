@@ -25,19 +25,16 @@
 #include <QObject>
 #include <QString>
 
-#include "includes/scoped_ptr.h"
+#include "includes/shared_ptr.h"
 #include "credentialsbackendinterface.h"
 #include "credentialsblockingbackendinterface.h"
 
 class QThreadPool;
 
-// Runs a blocking credentials backend with QtConcurrent, and calls the callbacks in the thread of this object.
-// Each blocking backend has its own thread pool with a single thread, so calls never run concurrently, and the thread is only started when it is needed.
 class CredentialsBlockingBackend : public CredentialsBackendInterface {
   Q_OBJECT
 
  public:
-  // Takes ownership of the backend.
   explicit CredentialsBlockingBackend(CredentialsBlockingBackendInterface *backend, QObject *parent = nullptr);
   ~CredentialsBlockingBackend() override;
 
@@ -49,13 +46,17 @@ class CredentialsBlockingBackend : public CredentialsBackendInterface {
   void DeletePassword(const QString &service, const ResultCallback &callback) override;
 
  private:
-  // Runs the task in the thread pool, and calls the callback with its result in the thread of this object.
   template<typename T>
   void Run(const std::function<T()> &task, const std::function<void(const T&)> &callback);
 
  private:
-  ScopedPtr<CredentialsBlockingBackendInterface> backend_;
+  static const int kWaitForDoneTimeoutMsec;
+
+  struct CallsState;
+
+  SharedPtr<CredentialsBlockingBackendInterface> backend_;
   QThreadPool *thread_pool_;
+  SharedPtr<CallsState> calls_state_;
 };
 
 #endif  // CREDENTIALSBLOCKINGBACKEND_H

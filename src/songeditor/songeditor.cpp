@@ -65,9 +65,14 @@
 #include "core/settings.h"
 #include "utilities/fileutils.h"
 #include "utilities/lrcutils.h"
-#include "tagreader/tagreaderclient.h"
+#include "tagger/taggerclient.h"
 #include "widgets/busyindicator.h"
+#include "widgets/extendededitor.h"
 #include "widgets/lineedit.h"
+#include "widgets/textedit.h"
+#include "widgets/spinbox.h"
+#include "widgets/checkbox.h"
+#include "widgets/ratingbox.h"
 #include "collection/collectionbackend.h"
 #include "lyrics/lyricsfetcher.h"
 #include "lyrics/lyricsprovider.h"
@@ -86,12 +91,12 @@ constexpr char kLyricsSearchType[] = "lyrics_search_type";
 
 const char SongEditor::kTagsDifferentHintText[] = QT_TR_NOOP("(different across multiple songs)");
 
-SongEditor::SongEditor(const SharedPtr<TagReaderClient> tagreader_client,
+SongEditor::SongEditor(const SharedPtr<TaggerClient> tagger_client,
                        const SharedPtr<CollectionBackend> collection_backend,
                        const SharedPtr<LyricsProviders> lyrics_providers,
                        QWidget *parent)
     : QDialog(parent),
-      tagreader_client_(tagreader_client),
+      tagger_client_(tagger_client),
       collection_backend_(collection_backend),
       ignore_edits_(false),
       save_tag_pending_(0),
@@ -128,6 +133,7 @@ SongEditor::~SongEditor() {
 
 }
 
+// Called by the subclasses after setting up their UI, the lyrics and synchronized lyrics tabs are added to the tab widget, and the fields are found in it.
 void SongEditor::InitSongEditor(QListWidget *song_list, QTabWidget *tab_widget, QDialogButtonBox *button_box, BusyIndicator *loading_indicator) {
 
   song_list_ = song_list;
@@ -395,38 +401,38 @@ void SongEditor::SelectionChanged() {
 
 }
 
-void SongEditor::PrepareLyricsForSave(Data *tag_data, bool *lyrics_changed, bool *synced_lyrics_changed) {
-
-  Data &ref = *tag_data;
+// Updates the lyrics storage and writes the LRC file for saving the song, returns whether the lyrics and synchronized lyrics were changed.
+void SongEditor::PrepareLyricsForSave(Data &tag_data, bool &lyrics_changed, bool &synced_lyrics_changed) {
 
   // The database is only preselected for lyrics not stored anywhere, if none were entered they are still not stored anywhere.
   // Lyrics cleared on purpose with the database selected are kept as empty lyrics in the database, so they are not restored from the tags or an LRC file.
-  if (ref.stored_lyrics_storage_type_ == Song::StorageType::None && ref.original_.lyrics().isEmpty() && ref.current_.lyrics().isEmpty() && ref.current_.lyrics_storage_type() == Song::StorageType::Database) {
-    ref.original_.set_lyrics_storage_type(Song::StorageType::None);
-    ref.current_.set_lyrics_storage_type(Song::StorageType::None);
+  if (tag_data.stored_lyrics_storage_type_ == Song::StorageType::None && tag_data.original_.lyrics().isEmpty() && tag_data.current_.lyrics().isEmpty() && tag_data.current_.lyrics_storage_type() == Song::StorageType::Database) {
+    tag_data.original_.set_lyrics_storage_type(Song::StorageType::None);
+    tag_data.current_.set_lyrics_storage_type(Song::StorageType::None);
   }
-  if (ref.stored_synced_lyrics_storage_type_ == Song::StorageType::None && ref.original_.synced_lyrics().isEmpty() && ref.current_.synced_lyrics().isEmpty() && ref.current_.synced_lyrics_storage_type() == Song::StorageType::Database) {
-    ref.original_.set_synced_lyrics_storage_type(Song::StorageType::None);
-    ref.current_.set_synced_lyrics_storage_type(Song::StorageType::None);
+  if (tag_data.stored_synced_lyrics_storage_type_ == Song::StorageType::None && tag_data.original_.synced_lyrics().isEmpty() && tag_data.current_.synced_lyrics().isEmpty() && tag_data.current_.synced_lyrics_storage_type() == Song::StorageType::Database) {
+    tag_data.original_.set_synced_lyrics_storage_type(Song::StorageType::None);
+    tag_data.current_.set_synced_lyrics_storage_type(Song::StorageType::None);
   }
 
   // Write the LRC file first, if that fails the synchronized lyrics are not saved anywhere, so the collection does not refer to an LRC file which was not written.
-  if ((ref.current_.synced_lyrics() != ref.original_.synced_lyrics() || ref.current_.synced_lyrics_storage_type() != ref.original_.synced_lyrics_storage_type()) && ref.current_.synced_lyrics_storage_type() == Song::StorageType::File && !SaveSyncedLyricsToLrcFile(&ref.current_)) {
-    Q_EMIT Error(tr("Could not write synchronized lyrics to LRC file for %1").arg(ref.current_.url().toLocalFile()));
-    ref.current_.set_synced_lyrics(ref.original_.synced_lyrics());
-    ref.current_.set_synced_lyrics_storage_type(ref.original_.synced_lyrics_storage_type());
-    ref.current_.set_lrc_mtime(ref.original_.lrc_mtime());
+  if ((tag_data.current_.synced_lyrics() != tag_data.original_.synced_lyrics() || tag_data.current_.synced_lyrics_storage_type() != tag_data.original_.synced_lyrics_storage_type()) && tag_data.current_.synced_lyrics_storage_type() == Song::StorageType::File && !SaveSyncedLyricsToLrcFile(tag_data.current_)) {
+    Q_EMIT Error(tr("Could not write synchronized lyrics to LRC file for %1").arg(tag_data.current_.url().toLocalFile()));
+    tag_data.current_.set_synced_lyrics(tag_data.original_.synced_lyrics());
+    tag_data.current_.set_synced_lyrics_storage_type(tag_data.original_.synced_lyrics_storage_type());
+    tag_data.current_.set_lrc_mtime(tag_data.original_.lrc_mtime());
   }
   // Cleared synchronized lyrics in an LRC file means the LRC file was removed above, so they are not stored anywhere now.
-  else if (ref.current_.synced_lyrics().isEmpty() && ref.current_.synced_lyrics_storage_type() == Song::StorageType::File) {
-    ref.current_.set_synced_lyrics_storage_type(Song::StorageType::None);
+  else if (tag_data.current_.synced_lyrics().isEmpty() && tag_data.current_.synced_lyrics_storage_type() == Song::StorageType::File) {
+    tag_data.current_.set_synced_lyrics_storage_type(Song::StorageType::None);
   }
 
-  *lyrics_changed = ref.current_.lyrics() != ref.original_.lyrics() || ref.current_.lyrics_storage_type() != ref.original_.lyrics_storage_type();
-  *synced_lyrics_changed = ref.current_.synced_lyrics() != ref.original_.synced_lyrics() || ref.current_.synced_lyrics_storage_type() != ref.original_.synced_lyrics_storage_type();
+  lyrics_changed = tag_data.current_.lyrics() != tag_data.original_.lyrics() || tag_data.current_.lyrics_storage_type() != tag_data.original_.lyrics_storage_type();
+  synced_lyrics_changed = tag_data.current_.synced_lyrics() != tag_data.original_.synced_lyrics() || tag_data.current_.synced_lyrics_storage_type() != tag_data.original_.synced_lyrics_storage_type();
 
 }
 
+// A song was saved to the file, it's updated in the collection when all songs are saved.
 void SongEditor::SongSaveFinished(const bool success, const QString &error, const QString &filename, const Song &song, const Song &song_lyrics_not_in_tags) {
 
   --save_tag_pending_;
@@ -510,6 +516,7 @@ void SongEditor::Data::set_value(const QString &id, const QVariant &value) {
 
 }
 
+// Returns the playlist items of the songs in the dialog, in the same order as songs(), songs which could not be loaded are not in the dialog.
 PlaylistItemPtrList SongEditor::playlist_items() const {
 
   if (playlist_items_.isEmpty()) return PlaylistItemPtrList();
@@ -524,6 +531,7 @@ PlaylistItemPtrList SongEditor::playlist_items() const {
 
 }
 
+// Returns the songs as they were loaded into the dialog, in the same order as songs(), to find out which fields were edited.
 SongList SongEditor::original_songs() const {
 
   SongList result;
@@ -548,6 +556,7 @@ SongList SongEditor::songs() const {
 
 }
 
+// Called by QtConcurrentRun
 QList<SongEditor::Data> SongEditor::LoadData(const SongList &songs) const {
 
   QList<Data> ret;
@@ -560,14 +569,14 @@ QList<SongEditor::Data> SongEditor::LoadData(const SongList &songs) const {
     // Streams have no file to reload the tags from, their metadata is applied to the playlist item.
     if (song.is_stream()) {
       Data tag_data(song, i);
-      SetAvailableStorageTypes(&tag_data.original_, save_lyrics_to_tags_);
+      SetAvailableStorageTypes(tag_data.original_, save_lyrics_to_tags_);
       tag_data.current_ = tag_data.original_;
       ret << tag_data;
       continue;
     }
     // Try reloading the tags from file
     Song copy(song);
-    const TagReaderResult result = tagreader_client_->ReadFileBlocking(copy.url().toLocalFile(), &copy);
+    const TaggerResult result = tagger_client_->ReadFileBlocking(copy.url().toLocalFile(), copy);
     if (result.success() && copy.is_valid()) {
       copy.MergeUserSetData(song, false, false);
       // The tags were read again above, lyrics which are not stored in the tags are only in the song from the collection.
@@ -581,7 +590,7 @@ QList<SongEditor::Data> SongEditor::LoadData(const SongList &songs) const {
         copy.set_synced_lyrics_storage_type(song.synced_lyrics_storage_type());
       }
       Data tag_data(copy, i);
-      SetAvailableStorageTypes(&tag_data.original_, save_lyrics_to_tags_);
+      SetAvailableStorageTypes(tag_data.original_, save_lyrics_to_tags_);
       tag_data.current_ = tag_data.original_;
       ret << tag_data;
     }
@@ -591,6 +600,8 @@ QList<SongEditor::Data> SongEditor::LoadData(const SongList &songs) const {
 
 }
 
+// Returns false when the songs are not set yet, since the dialog is still loading or saving the previous songs.
+// They are set when it's finished then, and PendingSongsSet is emitted.
 bool SongEditor::SetSongs(const SongList &s, const PlaylistItemPtrList &items) {
 
   // Show the loading indicator
@@ -610,6 +621,10 @@ bool SongEditor::SetSongs(const SongList &s, const PlaylistItemPtrList &items) {
   playlist_items_ = items;
   song_list_->clear();
   collection_songs_.clear();
+  previous_collection_songs_.clear();
+  for (const Song &song : s) {
+    if (song.is_local_collection_song()) previous_collection_songs_.insert(song.id(), song);
+  }
   collection_lyrics_songs_.clear();
   collection_synced_lyrics_songs_.clear();
 
@@ -841,7 +856,7 @@ void SongEditor::SaveDataFinished() {
   saved_collection_songs.insert(collection_synced_lyrics_songs_);
 
   if (!collection_songs_.isEmpty()) {
-    collection_backend_->AddOrUpdateSongsAsync(collection_songs_.values());
+    collection_backend_->UpdateEditedSongsAsync(collection_songs_.values(), previous_collection_songs_.values());
     collection_songs_.clear();
   }
 
@@ -905,6 +920,7 @@ void SongEditor::ClearPendingSongs() {
 
 }
 
+// Completes the missing lyrics, synchronized lyrics or both automatically for the selected songs.
 void SongEditor::FetchLyrics() {
 
   const QModelIndexList indexes = SelectedIndexes();
@@ -955,6 +971,7 @@ void SongEditor::UpdateLyrics(const quint64 id, const LyricsSearchResult &result
 
 }
 
+// Shows the progress or the result of completing the lyrics automatically, in both lyrics tabs.
 void SongEditor::UpdateLyricsFetchStatus() {
 
   if (lyrics_requests_count_ == 0) {
@@ -994,6 +1011,7 @@ void SongEditor::CancelFetchLyrics() {
 
 }
 
+// Removes the requests for completing the lyrics automatically for the song, so they don't replace the chosen lyrics.
 void SongEditor::CancelFetchLyricsForSong(const int row, const bool synced) {
 
   bool fetch_cancelled = false;
@@ -1018,6 +1036,7 @@ void SongEditor::CancelFetchLyricsForSong(const int row, const bool synced) {
 
 }
 
+// Lets the user choose the lyrics, synchronized lyrics or both from a search for the selected song.
 void SongEditor::SearchLyrics() {
 
   const QModelIndexList indexes = SelectedIndexes();
@@ -1074,6 +1093,7 @@ void SongEditor::SetLyricsSearchType(const int index) {
 
 }
 
+// Enables the search controls of both lyrics tabs for the selected songs and what to search for.
 void SongEditor::UpdateLyricsSearchControls(const QModelIndexList &indexes) {
 
   // The lyrics are only searched for when they can be saved for at least one of the songs, choosing the lyrics from a search is only for a single song.
@@ -1093,6 +1113,7 @@ void SongEditor::UpdateLyricsSearchControls(const QModelIndexList &indexes) {
 
 }
 
+// Sets the value of the field for the song in the row, and updates the field when the song is selected.
 void SongEditor::SetFieldValue(const int row, const QString &id, const QString &value) {
 
   if (row < 0 || row >= data_.count()) return;
@@ -1152,6 +1173,7 @@ void SongEditor::StorageComboBoxChanged(QComboBox *combobox, const int index, co
 
 }
 
+// Returns true when the lyrics or synchronized lyrics of the song can be saved anywhere.
 bool SongEditor::LyricsStorageAvailable(const Song &song, const bool synced) {
 
   if (synced) {
@@ -1181,25 +1203,25 @@ bool SongEditor::StorageTypeAvailable(const Song &song, const Song::StorageType 
 
 }
 
-void SongEditor::SetAvailableStorageTypes(Song *song, const bool save_lyrics_to_tags) {
+void SongEditor::SetAvailableStorageTypes(Song &song, const bool save_lyrics_to_tags) {
 
   // Pick the first available storage type if the song's is not available, for example for songs without lyrics, songs not in the collection or file types without lyrics tags.
   // The collection settings decide whether the database or the tags are preferred, an LRC file is only the default when the lyrics are already stored there.
   const Song::StorageType preferred_storage_type = save_lyrics_to_tags ? Song::StorageType::Tag : Song::StorageType::Database;
   const Song::StorageType other_storage_type = save_lyrics_to_tags ? Song::StorageType::Database : Song::StorageType::Tag;
-  if (!StorageTypeAvailable(*song, song->lyrics_storage_type(), false)) {
+  if (!StorageTypeAvailable(song, song.lyrics_storage_type(), false)) {
     for (const Song::StorageType storage_type : {preferred_storage_type, other_storage_type}) {
-      if (StorageTypeAvailable(*song, storage_type, false)) {
-        song->set_lyrics_storage_type(storage_type);
+      if (StorageTypeAvailable(song, storage_type, false)) {
+        song.set_lyrics_storage_type(storage_type);
         break;
       }
     }
   }
 
-  if (!StorageTypeAvailable(*song, song->synced_lyrics_storage_type(), true)) {
+  if (!StorageTypeAvailable(song, song.synced_lyrics_storage_type(), true)) {
     for (const Song::StorageType storage_type : {preferred_storage_type, other_storage_type, Song::StorageType::File}) {
-      if (StorageTypeAvailable(*song, storage_type, true)) {
-        song->set_synced_lyrics_storage_type(storage_type);
+      if (StorageTypeAvailable(song, storage_type, true)) {
+        song.set_synced_lyrics_storage_type(storage_type);
         break;
       }
     }
@@ -1230,22 +1252,22 @@ void SongEditor::UpdateStorageComboBox(QComboBox *combobox, const Data &tag_data
 
 }
 
-bool SongEditor::SaveSyncedLyricsToLrcFile(Song *song) {
+bool SongEditor::SaveSyncedLyricsToLrcFile(Song &song) {
 
-  const QString lrc_filename = Utilities::LRCFilename(song->url().toLocalFile());
+  const QString lrc_filename = Utilities::LRCFilename(song.url().toLocalFile());
 
   // Cleared synchronized lyrics stored in an LRC file means removing the file.
-  if (song->synced_lyrics().isEmpty()) {
+  if (song.synced_lyrics().isEmpty()) {
     if (QFile::exists(lrc_filename) && !QFile::remove(lrc_filename)) {
       qLog(Error) << "Could not remove LRC file" << lrc_filename;
       return false;
     }
-    song->set_lrc_mtime(0);
+    song.set_lrc_mtime(0);
     return true;
   }
 
   // The collection watcher only reads LRC files with timed lines, so do not write a file it would ignore.
-  const std::optional<Utilities::LRCLines> lrc_lines = Utilities::ParseLRC(song->synced_lyrics());
+  const std::optional<Utilities::LRCLines> lrc_lines = Utilities::ParseLRC(song.synced_lyrics());
   if (!lrc_lines.has_value() || lrc_lines->isEmpty()) {
     qLog(Error) << "Not writing LRC file" << lrc_filename << "for synchronized lyrics which are not valid LRC";
     return false;
@@ -1257,19 +1279,20 @@ bool SongEditor::SaveSyncedLyricsToLrcFile(Song *song) {
     return false;
   }
   // A short write is a failure too, QSaveFile discards the file if it is not committed.
-  const QByteArray data = song->synced_lyrics().toUtf8();
+  const QByteArray data = song.synced_lyrics().toUtf8();
   if (file.write(data) != data.size() || !file.commit()) {
     qLog(Error) << "Could not write LRC file" << lrc_filename << ":" << file.errorString();
     return false;
   }
 
   // Store the LRC file's mtime, so the collection watcher does not see the new file as changed.
-  song->set_lrc_mtime(Utilities::FileMtimeMsec(lrc_filename));
+  song.set_lrc_mtime(Utilities::FileMtimeMsec(lrc_filename));
 
   return true;
 
 }
 
+// Saves only the lyrics of the song, the other fields are saved as they were loaded.
 void SongEditor::SaveLyricsData(const int row, const bool lyrics_changed, const bool synced_lyrics_changed) {
 
   if (!lyrics_changed && !synced_lyrics_changed) return;
@@ -1302,12 +1325,14 @@ void SongEditor::SaveLyricsData(const int row, const bool lyrics_changed, const 
 
 }
 
+// Writes only the lyrics and synchronized lyrics tags, first the lyrics, then the synchronized lyrics.
+// With lyrics_tag_written, the lyrics tag was already written before the synchronized lyrics tag.
 void SongEditor::SaveLyricsTags(const int row, const QString &filename, const Song &song, const bool lyrics_changed, const bool synced_lyrics_changed, const bool write_lyrics_tag, const bool write_synced_lyrics_tag, const bool lyrics_tag_written) {
 
   // Only the lyrics tags are written, first the lyrics, then the synchronized lyrics, the song is finished when both are written or one of them failed.
-  TagReaderReplyPtr reply = write_lyrics_tag ? tagreader_client_->SaveSongLyricsAsync(filename, song.lyrics()) : tagreader_client_->SaveSongSyncedLyricsAsync(filename, song.synced_lyrics());
+  TaggerReplyPtr reply = write_lyrics_tag ? tagger_client_->SaveSongLyricsAsync(filename, song.lyrics()) : tagger_client_->SaveSongSyncedLyricsAsync(filename, song.synced_lyrics());
   SharedPtr<QMetaObject::Connection> connection = make_shared<QMetaObject::Connection>();
-  *connection = QObject::connect(&*reply, &TagReaderReply::Finished, this, [this, reply, row, filename, song, lyrics_changed, synced_lyrics_changed, write_lyrics_tag, write_synced_lyrics_tag, lyrics_tag_written, connection]() {
+  *connection = QObject::connect(&*reply, &TaggerReply::Finished, this, [this, reply, row, filename, song, lyrics_changed, synced_lyrics_changed, write_lyrics_tag, write_synced_lyrics_tag, lyrics_tag_written, connection]() {
     QObject::disconnect(*connection);
     if (reply->success() && write_lyrics_tag && write_synced_lyrics_tag) {
       SaveLyricsTags(row, filename, song, lyrics_changed, synced_lyrics_changed, false, true, true);
@@ -1343,6 +1368,7 @@ void SongEditor::SaveLyricsTagsFinished(const int row, const bool success, const
 
 }
 
+// Reverts the lyrics of the song which could not be saved, so the songs only have the lyrics which were saved when the editor is accepted.
 void SongEditor::RevertLyrics(const int row, const bool lyrics, const bool synced_lyrics) {
 
   if (row < 0 || row >= data_.count()) return;
@@ -1360,6 +1386,7 @@ void SongEditor::RevertLyrics(const int row, const bool lyrics, const bool synce
 
 }
 
+// Updates only the changed lyrics of the song in the collection when all songs are saved.
 void SongEditor::AddCollectionLyricsSong(const Song &song, const bool lyrics_changed, const bool synced_lyrics_changed) {
 
   if (!song.is_local_collection_song()) return;

@@ -41,6 +41,8 @@ PlaylistListModel::PlaylistListModel(QObject *parent) : QStandardItemModel(paren
 
 }
 
+// Sets the icons used for newly created playlists and folders.
+// The caller will need to set these icons on existing items if there are any.
 void PlaylistListModel::SetIcons(const QIcon &playlist_icon, const QIcon &folder_icon) {
   playlist_icon_ = playlist_icon;
   folder_icon_ = folder_icon;
@@ -56,6 +58,8 @@ bool PlaylistListModel::dropMimeData(const QMimeData *data, Qt::DropAction actio
 
 }
 
+// Walks from the given item to the root, returning the / separated path of
+// all the parent folders.  The path includes this item if it is a folder.
 QString PlaylistListModel::ItemPath(const QStandardItem *item) {
 
   QStringList components;
@@ -69,6 +73,17 @@ QString PlaylistListModel::ItemPath(const QStandardItem *item) {
   }
 
   return components.join(u'/');
+
+}
+
+// Returns the name to use for a folder with the name entered by the user, or an empty string if it can't be used.
+QString PlaylistListModel::FolderName(const QString &name) {
+
+  // The folders are saved as a path separated by "/", where empty names are skipped.
+  QString folder_name = name;
+  folder_name.replace(u'/', u' ');
+
+  return folder_name.trimmed().isEmpty() ? QString() : folder_name;
 
 }
 
@@ -126,33 +141,38 @@ void PlaylistListModel::AddRowItem(QStandardItem *item) {
 void PlaylistListModel::RowsAboutToBeRemoved(const QModelIndex &parent, const int start, const int end) {
 
   for (int i = start; i <= end; ++i) {
-    const QModelIndex idx = index(i, 0, parent);
-    const QStandardItem *item = itemFromIndex(idx);
-
-    switch (idx.data(Role_Type).toInt()) {
-      case Type_Playlist:{
-        const int id = idx.data(Role_PlaylistId).toInt();
-        QMap<int, QStandardItem*>::const_iterator it = playlists_by_id_.constFind(id);
-        if (it != playlists_by_id_.constEnd() && it.value() == item) {
-          playlists_by_id_.erase(it);
-        }
-        break;
-      }
-
-      case Type_Folder:
-        break;
-
-      default:
-        break;
-    }
+    RemoveRowItem(itemFromIndex(index(i, 0, parent)));
   }
 
 }
 
+void PlaylistListModel::RemoveRowItem(const QStandardItem *item) {
+
+  if (!item) return;
+
+  if (item->data(Role_Type).toInt() == Type_Playlist) {
+    const int id = item->data(Role_PlaylistId).toInt();
+    // When the item was moved, the playlist already has a new item.
+    QMap<int, QStandardItem*>::const_iterator it = playlists_by_id_.constFind(id);
+    if (it != playlists_by_id_.constEnd() && it.value() == item) {
+      playlists_by_id_.erase(it);
+    }
+  }
+
+  // The items inside are deleted with the item, but only the removal of the item itself is signaled.
+  for (int i = 0; i < item->rowCount(); ++i) {
+    RemoveRowItem(item->child(i));
+  }
+
+}
+
+// Finds the playlist with the given ID, returns 0 if it doesn't exist.
 QStandardItem *PlaylistListModel::PlaylistById(const int id) const {
   return playlists_by_id_[id];
 }
 
+// Finds the folder with the given path, creating it (and its parents) if they
+// do not exist.  Returns invisibleRootItem() if path is empty.
 QStandardItem *PlaylistListModel::FolderByPath(const QString &path) {
 
   if (path.isEmpty()) {
@@ -169,8 +189,10 @@ QStandardItem *PlaylistListModel::FolderByPath(const QString &path) {
 
     const int child_count = parent->rowCount();
     for (int i = 0; i < child_count; ++i) {
-      if (parent->child(i)->data(Qt::DisplayRole).toString() == part) {
-        matching_child = parent->child(i);
+      QStandardItem *child = parent->child(i);
+      // A playlist can have the same name as the folder.
+      if (child->data(Role_Type).toInt() == Type_Folder && child->data(Qt::DisplayRole).toString() == part) {
+        matching_child = child;
         break;
       }
     }
@@ -190,6 +212,8 @@ QStandardItem *PlaylistListModel::FolderByPath(const QString &path) {
 
 }
 
+// Returns a new folder item with the given name.  The item isn't added to
+// the model yet.
 QStandardItem *PlaylistListModel::NewFolder(const QString &name) const {
 
   QStandardItem *ret = new QStandardItem;
@@ -201,6 +225,8 @@ QStandardItem *PlaylistListModel::NewFolder(const QString &name) const {
 
 }
 
+// Returns a new playlist item with the given name and ID.  The item isn't
+// added to the model yet.
 QStandardItem *PlaylistListModel::NewPlaylist(const QString &name, const int id) const {
 
   QStandardItem *ret = new QStandardItem;
@@ -215,7 +241,14 @@ QStandardItem *PlaylistListModel::NewPlaylist(const QString &name, const int id)
 
 bool PlaylistListModel::setData(const QModelIndex &idx, const QVariant &value, int role) {
 
-  if (!QStandardItemModel::setData(idx, value, role)) {
+  QVariant new_value = value;
+  if ((role == Qt::EditRole || role == Qt::DisplayRole) && idx.data(Role_Type).toInt() == Type_Folder) {
+    const QString folder_name = FolderName(value.toString());
+    if (folder_name.isEmpty()) return false;
+    new_value = folder_name;
+  }
+
+  if (!QStandardItemModel::setData(idx, new_value, role)) {
     return false;
   }
 

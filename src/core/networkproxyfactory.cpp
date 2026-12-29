@@ -56,9 +56,16 @@ NetworkProxyFactory::NetworkProxyFactory()
 
   // A default constructed QNetworkProxy is DefaultProxy, ProxyFromUrls() returns NoProxy when no proxy is set.
   env_proxy_ = ProxyFromUrls(urls);
+  // The other proxies are also used for HTTPS when there's no proxy for it, like Qt does.
+  env_https_proxy_ = ProxyFromUrls(QStringList() << QString::fromLocal8Bit(qgetenv("HTTPS_PROXY"))
+                                                 << QString::fromLocal8Bit(qgetenv("https_proxy"))
+                                                 << urls);
+  // Don't log the passwords.
   if (env_proxy_.type() != QNetworkProxy::NoProxy) {
-    // Don't log the password.
     qLog(Debug) << "Detected system proxy:" << env_proxy_.type() << env_proxy_.hostName() << env_proxy_.port();
+  }
+  if (env_https_proxy_.type() != QNetworkProxy::NoProxy && env_https_proxy_ != env_proxy_) {
+    qLog(Debug) << "Detected system proxy for HTTPS:" << env_https_proxy_.type() << env_https_proxy_.hostName() << env_https_proxy_.port();
   }
 
   env_no_proxy_ = QString::fromLocal8Bit(qgetenv("no_proxy"));
@@ -81,6 +88,7 @@ NetworkProxyFactory *NetworkProxyFactory::Instance() {
 
 }
 
+// Thread-safe.
 void NetworkProxyFactory::ReloadSettings() {
 
   QMutexLocker l(&mutex_);
@@ -107,18 +115,20 @@ QList<QNetworkProxy> NetworkProxyFactory::queryProxy(const QNetworkProxyQuery &q
   QNetworkProxy ret;
 
   switch (mode_) {
-    case NetworkProxySettings::Mode::System:
+    case NetworkProxySettings::Mode::System:{
 #ifdef Q_OS_LINUX
-      if (env_proxy_.type() == QNetworkProxy::NoProxy || HostMatchesNoProxy(query.peerHostName(), QueryPort(query), env_no_proxy_)) {
+      const QNetworkProxy &env_proxy = QueryScheme(query) == "https"_L1 ? env_https_proxy_ : env_proxy_;
+      if (env_proxy.type() == QNetworkProxy::NoProxy || HostMatchesNoProxy(query.peerHostName(), QueryPort(query), env_no_proxy_)) {
         ret.setType(QNetworkProxy::NoProxy);
       }
       else {
-        ret = env_proxy_;
+        ret = env_proxy;
       }
       break;
 #else
       return systemProxyForQuery(query);
 #endif
+    }
 
     case NetworkProxySettings::Mode::Direct:
       ret.setType(QNetworkProxy::NoProxy);
@@ -139,6 +149,8 @@ QList<QNetworkProxy> NetworkProxyFactory::queryProxy(const QNetworkProxyQuery &q
 
 }
 
+// Returns the proxy for a proxy URL from the environment, like http_proxy, or NoProxy if it's not a supported proxy URL.
+// URLs without a scheme are HTTP proxies, and URLs without a port use 8080 for HTTP proxies and 1080 for SOCKS proxies.
 QNetworkProxy NetworkProxyFactory::ProxyFromUrl(const QString &url_str) {
 
   const QString url_trimmed = url_str.trimmed();
@@ -171,6 +183,7 @@ QNetworkProxy NetworkProxyFactory::ProxyFromUrl(const QString &url_str) {
 
 }
 
+// Returns the proxy for the first supported proxy URL, skipping empty and unsupported URLs, or NoProxy if there is none.
 QNetworkProxy NetworkProxyFactory::ProxyFromUrls(const QStringList &urls) {
 
   for (const QString &url_str : urls) {
@@ -183,11 +196,19 @@ QNetworkProxy NetworkProxyFactory::ProxyFromUrls(const QStringList &urls) {
 
 }
 
+// Returns the scheme of the query in lower case, like "https", or an empty string if it's not known.
+QString NetworkProxyFactory::QueryScheme(const QNetworkProxyQuery &query) {
+
+  return query.protocolTag().isEmpty() ? query.url().scheme().toLower() : query.protocolTag().toLower();
+
+}
+
+// Returns the port the query connects to, the default port for the scheme if the URL has no port, or -1 if it's not known.
 int NetworkProxyFactory::QueryPort(const QNetworkProxyQuery &query) {
 
   if (query.peerPort() != -1) return query.peerPort();
 
-  const QString scheme = query.protocolTag().isEmpty() ? query.url().scheme().toLower() : query.protocolTag().toLower();
+  const QString scheme = QueryScheme(query);
   if (scheme == "http"_L1) return 80;
   if (scheme == "https"_L1) return 443;
 
@@ -195,6 +216,9 @@ int NetworkProxyFactory::QueryPort(const QNetworkProxyQuery &query) {
 
 }
 
+// Returns true when the host should be connected to directly according to the no_proxy environment variable.
+// The entries are separated by commas, they can be * for all hosts, a domain name, which also matches subdomains, an IP address or a CIDR range, optionally with a port.
+// An entry with a port only matches that port, port is -1 when it's not known, then entries with a port don't match.
 bool NetworkProxyFactory::HostMatchesNoProxy(const QString &host, const int port, const QString &no_proxy) {
 
   if (host.isEmpty() || no_proxy.isEmpty()) return false;

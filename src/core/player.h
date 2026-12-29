@@ -26,6 +26,7 @@
 
 #include <QtGlobal>
 #include <QObject>
+#include <QPointer>
 #include <QMap>
 #include <QDateTime>
 #include <QString>
@@ -55,6 +56,7 @@ class Player : public PlayerInterface {
   Q_OBJECT
 
   friend class PlayerTest;
+  friend class DiscordRichPresenceTest;
 
  public:
   explicit Player(const SharedPtr<TaskManager> task_manager, const SharedPtr<UrlHandlers> url_handlers, const SharedPtr<PlaylistManager> playlist_manager, QObject *parent = nullptr);
@@ -70,11 +72,11 @@ class Player : public PlayerInterface {
   PlaylistItemPtr GetItemAt(const int pos) const override;
 
   bool PreviousWouldRestartTrack() const;
+  bool is_current_track_loading() const { return !current_track_loading_url_.isEmpty(); }
 
   void SetAnalyzer(AnalyzerContainer *analyzer) { analyzer_ = analyzer; }
   void SetEqualizer(SharedPtr<Equalizer> equalizer) { equalizer_ = equalizer; }
 
-  // Called regularly with the position while playing.
   void TrackPositionChanged(const int position);
 
  public Q_SLOTS:
@@ -84,16 +86,17 @@ class Player : public PlayerInterface {
   void SaveVolume() override;
   void SavePlaybackStatus() override;
   void PlaylistsLoaded() override;
-  // Files that are loaded asynchronously will be played, so the saved playback shouldn't be resumed when the playlists are loaded.
   void SkipResumePlayback() { skip_resume_playback_ = true; }
 
   void PlayAt(const int index, const bool pause, const quint64 offset_nanosec, EngineBase::TrackChangeFlags change, const Playlist::AutoScroll autoscroll, const bool reshuffle, const bool force_inform = false) override;
+  void PlayTrackFromPosition(const int index, const quint64 seconds);
   void PlayPause(const quint64 offset_nanosec = 0, const Playlist::AutoScroll autoscroll = Playlist::AutoScroll::Always) override;
   void PlayPauseHelper() override { PlayPause(play_offset_nanosec_); }
   void RestartOrPrevious() override;
   void Next() override;
   void Previous() override;
   void PlayPlaylist(const QString &playlist_name) override;
+  void ActivatePlaylist(const int playlist_id);
   void SetVolumeFromSlider(const int value) override;
   void SetVolumeFromEngine(const uint volume) override;
   void SetMuteFromEngine(const bool mute);
@@ -117,20 +120,21 @@ class Player : public PlayerInterface {
   void ShowOSD() override;
   void TogglePrettyOSD();
 
-  void HandleAuthentication();
-
  private Q_SLOTS:
   void UrlHandlerRegistered(UrlHandler *url_handler) const;
+  void UrlHandlerUnregistered(UrlHandler *url_handler);
+
+  void CurrentItemReplaced(PlaylistItemPtr old_item, PlaylistItemPtr new_item);
 
   void EngineStateChanged(const EngineBase::State);
   void EngineMetadataReceived(const EngineMetadata &engine_metadata);
   void TrackAboutToEnd();
   void TrackEnded();
-  // Play the next item on the playlist - disregarding radio stations like last.fm that might have more tracks.
   void NextItem(const EngineBase::TrackChangeFlags change, const Playlist::AutoScroll autoscroll);
   void PreviousItem(const EngineBase::TrackChangeFlags change);
 
   void NextInternal(const EngineBase::TrackChangeFlags, const Playlist::AutoScroll autoscroll);
+  void PlayActivePlaylist(const EngineBase::TrackChangeFlags change, const Playlist::AutoScroll autoscroll);
   void PlayPlaylistInternal(const EngineBase::TrackChangeFlags, const Playlist::AutoScroll autoscroll, const QString &playlist_name);
 
   void FatalError();
@@ -140,12 +144,18 @@ class Player : public PlayerInterface {
   void HandleLoadResult(const UrlHandler::LoadResult &result);
 
  private:
-  void ResumePlayback();
+  bool ResumePlayback();
 
-  // Returns true if we were supposed to stop after this track.
   bool HandleStopAfter(const Playlist::AutoScroll autoscroll);
 
+  void DynamicItemsGenerated();
+
   void UnPause();
+
+  EngineBase::State PlaybackState() const;
+
+  void PauseLoadingTrack();
+  void UnPauseLoadingTrack();
 
   void SetMuted(const bool mute);
 
@@ -166,6 +176,7 @@ class Player : public PlayerInterface {
   bool play_requested_;
 
   PlaylistItemPtr current_item_;
+  PlaylistItemPtr preloaded_item_;
 
   bool pause_;
   EngineBase::TrackChangeFlags stream_change_type_;
@@ -174,7 +185,7 @@ class Player : public PlayerInterface {
   int nb_errors_received_;
 
   QList<QUrl> loading_async_;
-  QUrl current_track_loading_url_;  // The current track is waiting for this URL to load, until then the engine is still playing the previous track.
+  QUrl current_track_loading_url_;
   uint volume_;
   QDateTime last_pressed_previous_;
 
@@ -187,8 +198,12 @@ class Player : public PlayerInterface {
   QDateTime pause_time_;
   quint64 play_offset_nanosec_;
   qint64 play_end_sec_;
-  int playing_start_position_;  // Position when playing the current track was first reported, to reset the error count after it played for a while.
-  QUrl invalid_song_pending_url_;  // The track failed to load, and continuing with the next track is queued.
+  int playing_start_position_;
+  QUrl invalid_song_pending_url_;
+
+  QPointer<Playlist> next_item_playlist_;
+  EngineBase::TrackChangeFlags next_item_change_;
+  Playlist::AutoScroll next_item_autoscroll_;
 };
 
 #endif  // PLAYER_H

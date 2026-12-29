@@ -24,10 +24,14 @@
 
 #include "config.h"
 
+#include <atomic>
+
 #include <QObject>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QUrl>
+#include <QUuid>
 
 #include "includes/shared_ptr.h"
 #include "core/song.h"
@@ -35,7 +39,7 @@
 class TaskManager;
 class UrlHandlers;
 class Player;
-class TagReaderClient;
+class TaggerClient;
 class SongLoader;
 class CollectionBackendInterface;
 class Playlist;
@@ -45,15 +49,16 @@ class SongLoaderInserter : public QObject {
 
  public:
   explicit SongLoaderInserter(const SharedPtr<TaskManager> task_manager,
-                              const SharedPtr<TagReaderClient> tagreader_client,
+                              const SharedPtr<TaggerClient> tagger_client,
                               const SharedPtr<UrlHandlers> url_handlers,
                               const SharedPtr<CollectionBackendInterface> collection_backend,
                               QObject *parent = nullptr);
 
   ~SongLoaderInserter() override;
 
-  void Load(Playlist *destination, const int row, const bool play_now, const bool enqueue, const bool enqueue_next, const QList<QUrl> &urls, const bool signal = false);
+  void Load(Playlist *destination, const int row, const bool play_now, const bool enqueue, const bool enqueue_next, const QList<QUrl> &urls, const bool signal = false, const bool new_playlist = false);
   void LoadAudioCD(Playlist *destination, const int row, const bool play_now, const bool enqueue, const bool enqueue_next);
+  void LoadMetadata(Playlist *destination, const SongList &songs, const QSet<QUuid> &uuids);
 
  Q_SIGNALS:
   void Error(const QString &message);
@@ -62,6 +67,7 @@ class SongLoaderInserter : public QObject {
 
  private Q_SLOTS:
   void ReleaseDestination();
+  void CancelInserts();
   void AudioCDTracksLoadedSlot();
   void AudioCDTracksUpdatedSlot();
   void AudioCDLoadingFinishedSlot(const bool success);
@@ -70,10 +76,12 @@ class SongLoaderInserter : public QObject {
 
  private:
   void AsyncLoad();
+  void AsyncLoadMetadata(SongLoader *loader);
+  void CollectLoadedSongs();
 
  private:
   const SharedPtr<TaskManager> task_manager_;
-  const SharedPtr<TagReaderClient> tagreader_client_;
+  const SharedPtr<TaggerClient> tagger_client_;
   const SharedPtr<UrlHandlers> url_handlers_;
   const SharedPtr<CollectionBackendInterface> collection_backend_;
 
@@ -83,11 +91,18 @@ class SongLoaderInserter : public QObject {
   bool enqueue_;
   bool enqueue_next_;
   bool signal_;
+  bool new_playlist_;
+  bool cancelled_;
+  bool load_metadata_first_;
+  std::atomic<bool> destination_released_;
 
   SongList songs_;
   QString playlist_name_;
+  QSet<QUuid> inserted_uuids_;
 
+  QList<SongList> loaded_songs_;
   QList<SongLoader*> pending_;
+  QList<qsizetype> pending_positions_;
 };
 
 #endif  // SONGLOADERINSERTER_H

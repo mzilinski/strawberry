@@ -60,25 +60,30 @@ class CredentialsManager : public QObject {
 
   static constexpr char kSettingsGroup[] = "CredentialsManager";
   static constexpr char kBackend[] = "backend";
+  static constexpr char kAutoBackend[] = "auto_backend";
 
   static QString BackendToString(const BackendType backend);
   static BackendType BackendFromString(const QString &backend);
+  static QString BackendDisplayName(const BackendType backend);
 
-  // Returns the backends compiled in for this platform, excluding Auto.
+  static void SaveBackend(const BackendType backend_type);
+
+  static QString BackendSelection();
+
   static QList<BackendType> SupportedBackends();
 
-  // Re-reads the selected backend from the settings, the backend is initialized again before the next request.
   void ReloadSettings();
 
-  // Finishes with Success and the password, NotFound if no password is stored for the service, or Error.
   [[nodiscard]] CredentialsReplyPtr ReadPasswordAsync(const QString &service);
 
-  // Stores the password for the service, replacing any existing password.
-  // Saving an empty password deletes the stored password.
   [[nodiscard]] CredentialsReplyPtr SavePasswordAsync(const QString &service, const QString &password);
 
-  // Deletes the password for the service, finishes with Success if the password is deleted or did not exist.
   [[nodiscard]] CredentialsReplyPtr DeletePasswordAsync(const QString &service);
+
+ protected:
+  virtual QList<BackendType> AutoBackendTypes() const;
+
+  virtual ScopedPtr<CredentialsBackendInterface> CreateBackend(const BackendType backend_type);
 
  private:
   enum class RequestType {
@@ -99,14 +104,30 @@ class CredentialsManager : public QObject {
     Ready
   };
 
-  // Returns the automatically detected backends in order of preference.
-  static QList<BackendType> AutoBackendTypes();
-
-  ScopedPtr<CredentialsBackendInterface> CreateBackend(const BackendType backend_type);
-
+  void LoadSettings();
+  bool BackendChanged();
+  bool OtherBackendSelected();
   void AddRequest(const Request &request);
   void StartNextRequest();
+  void CheckRememberedBackend(const Request &request);
+  void RememberedBackendChecked(const Request &request, const BackendType backend_type, const bool available);
+  void RunRequest(const Request &request);
   void RequestFinished(const Request &request, const CredentialsResult &credentials_result);
+  void FinishRequest(const Request &request, const CredentialsResult &credentials_result, const bool password_in_backend);
+  bool RememberCurrentBackend();
+  static CredentialsResult RememberBackendError();
+
+  void MovePasswordFromSettings(const Request &request);
+  void SettingsPasswordRead(const Request &request, const CredentialsResult &settings_result);
+  void SettingsPasswordSaved(const Request &request, const CredentialsResult &settings_result, const CredentialsResult &save_result);
+  void SettingsPasswordDeleted(const Request &request, const CredentialsResult &settings_result, const CredentialsResult &delete_result);
+  void DeleteMovedPasswordFromSettings(const Request &request, const CredentialsResult &credentials_result);
+  void MovedSettingsPasswordRead(const Request &request, const CredentialsResult &credentials_result, const CredentialsResult &settings_result);
+  void DeletePasswordFromSettings(const Request &request, const CredentialsResult &credentials_result);
+  void OldSettingsPasswordRead(const Request &request, const CredentialsResult &credentials_result, const CredentialsResult &settings_result);
+  void OldSettingsPasswordDeleted(const Request &request, const CredentialsResult &credentials_result, const CredentialsResult &settings_result, const CredentialsResult &delete_result);
+
+  BackendType preferred_backend_type() const { return backend_type_ != BackendType::Auto ? backend_type_ : auto_backend_type_; }
 
   void InitializeBackend();
   void CheckNextBackend();
@@ -115,13 +136,19 @@ class CredentialsManager : public QObject {
 
  private:
   BackendType backend_type_;
+  BackendType auto_backend_type_;
   bool reset_backend_;
   BackendState backend_state_;
   ScopedPtr<CredentialsBackendInterface> backend_;
+  ScopedPtr<CredentialsBackendInterface> other_backend_;
+  BackendType current_backend_type_;
 
   QList<BackendType> candidate_backend_types_;
   ScopedPtr<CredentialsBackendInterface> candidate_backend_;
+  BackendType candidate_backend_type_;
   bool candidate_backend_is_selected_;
+  bool auto_backend_unavailable_;
+  bool auto_backend_unsaved_;
 
   QQueue<Request> requests_;
   bool request_running_;

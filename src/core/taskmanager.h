@@ -39,6 +39,7 @@ class TaskManager : public QObject {
 
   struct Task {
     Task() : id(0), progress(0), progress_max(0), blocks_collection_scans(false) {}
+    int percentage() const { return progress_max > 0 ? static_cast<int>(static_cast<float>(progress) / static_cast<float>(progress_max) * 100.0F) : -1; }
     int id;
     QString name;
     quint64 progress;
@@ -59,22 +60,18 @@ class TaskManager : public QObject {
     Q_DISABLE_COPY(ScopedTask)
   };
 
-  // Everything here is thread safe
   QList<Task> GetTasks();
 
   int StartTask(const QString &name);
   void SetTaskBlocksCollectionScans(const int id);
   void SetTaskProgress(const int id, const quint64 progress, const quint64 max = 0);
-  void IncreaseTaskProgress(const int id, const quint64 progress, const quint64 max = 0);
   void SetTaskFinished(const int id);
   quint64 GetTaskProgress(const int id);
-  // Returns true while a task which blocks collection scans is running.
   bool BlocksCollectionScans();
 
  Q_SIGNALS:
   void TasksChanged();
 
-  // The signals can be emitted from different threads, so they can be received in another order than the tasks were started and finished, use BlocksCollectionScans() for the current state.
   void PauseCollectionWatchers();
   void ResumeCollectionWatchers();
 

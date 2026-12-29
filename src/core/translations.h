@@ -1,6 +1,6 @@
 /*
  * Strawberry Music Player
- * Copyright 2019-2021, Jonas Kvinge <jonas@jkvinge.net>
+ * Copyright 2019-2026, Jonas Kvinge <jonas@jkvinge.net>
  *
  * Strawberry is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -24,6 +24,7 @@
 
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 class QTranslator;
 
@@ -32,6 +33,10 @@ class Translations {
   explicit Translations();
   ~Translations();
   bool LoadTranslation(const QString &prefix, const QString &path, const QString &language);
+
+  static QStringList AvailableLanguages(const QStringList &paths);
+
+  static QString FindLanguage(const QStringList &languages, const QStringList &available_languages);
 
  private:
   QList<QTranslator*> translations_;

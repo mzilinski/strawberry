@@ -84,6 +84,7 @@ class ContextView : public QWidget {
 
  private:
   void AddActions();
+  static QString LyricsProviderText(const QString &provider);
   static QString DataLabelText(const int value, const QString &suffix);
   static void SetDataLabel(QLabel *title_label, QLabel *label, const QString &text);
   void NoSong();
@@ -92,12 +93,11 @@ class ContextView : public QWidget {
   void ResetSong();
   void SearchLyrics();
   void SetLyricsText();
-  // Parsed synchronized lyrics, cached so they are only parsed again when they change.
   struct ParsedSyncedLyrics {
     QString synced_lyrics;
     std::optional<Utilities::LRCLines> lrc_lines = Utilities::LRCLines();
   };
-  static const std::optional<Utilities::LRCLines> &ParseSyncedLyrics(ParsedSyncedLyrics *parsed_synced_lyrics, const QString &synced_lyrics);
+  static const std::optional<Utilities::LRCLines> &ParseSyncedLyrics(ParsedSyncedLyrics &parsed_synced_lyrics, const QString &synced_lyrics);
   void SetSyncedLyricsText(const QString &provider);
   void SetSyncedLyricsLineFormat(const qsizetype line, const bool active);
   qint64 SyncedLyricsPositionMsec() const;
@@ -113,13 +113,11 @@ class ContextView : public QWidget {
   std::optional<quint64> SyncedLyricsSeekPosition(const qsizetype line) const;
   void UpdateLyricsCursor(const QPoint position);
   void SeekToSyncedLyricsLine(const qsizetype line);
-  // Disables seeking to a line from the lyrics menu which is open, the line was for the song or the lyrics which were shown when the menu was opened.
   void DisableSeekToLine();
 
  Q_SIGNALS:
   void AlbumEnabledChanged();
   void SaveLyrics(const Song &song, const QString &lyrics, const QString &synced_lyrics);
-  // Opens the lyrics editor for the song.
   void EditLyrics(const Song &song);
 
  private Q_SLOTS:
@@ -139,7 +137,6 @@ class ContextView : public QWidget {
   void Playing();
   void Paused();
   void Stopped();
-  void Error();
   void Seeked(const qint64 microseconds);
   void SongChanged(const Song &song);
   void AlbumCoverLoaded(const Song &song, const QImage &image);
@@ -158,10 +155,8 @@ class ContextView : public QWidget {
   QAction *action_show_data_;
   QAction *action_show_lyrics_;
   QAction *action_search_lyrics_;
-  // The menu while a song is playing.
   QMenu *menu_playing_;
   QAction *action_edit_lyrics_;
-  // The action of the lyrics menu which is open, it's deleted with the menu.
   QPointer<QAction> action_seek_to_line_;
 
   QVBoxLayout *layout_container_;

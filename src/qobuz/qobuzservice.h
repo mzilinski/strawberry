@@ -174,6 +174,7 @@ class QobuzService : public StreamingService {
   QobuzFavoriteRequest *favorite_request_;
 
   LocalRedirectServer *local_redirect_server_;
+  bool exited_;
 
   QString app_id_;
   QString app_secret_;

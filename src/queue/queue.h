@@ -28,6 +28,7 @@
 #include <QAbstractItemModel>
 #include <QAbstractProxyModel>
 #include <QList>
+#include <QHash>
 #include <QVariant>
 #include <QString>
 #include <QStringList>
@@ -41,7 +42,6 @@ class Queue : public QAbstractProxyModel {
  public:
   explicit Queue(Playlist *playlist, QObject *parent = nullptr);
 
-  // Query the queue
   bool is_empty() const;
   int PositionOf(const QModelIndex &source_index) const;
   bool ContainsSourceRow(const int source_row) const;
@@ -49,22 +49,19 @@ class Queue : public QAbstractProxyModel {
   int ItemCount() const;
   quint64 GetTotalLength() const;
 
-  // Modify the queue
   int TakeNext();
   void ToggleTracks(const QModelIndexList &source_indexes);
   void InsertFirst(const QModelIndexList &source_indexes);
   void Clear();
   void Move(const QList<int> &proxy_rows, int pos);
-  void MoveUp(const int row);
-  void MoveDown(const int row);
+  void MoveUp(const QList<int> &proxy_rows);
+  void MoveDown(const QList<int> &proxy_rows);
   void Remove(QList<int> &proxy_rows);
 
-  // QAbstractProxyModel
   void setSourceModel(QAbstractItemModel *source_model) override;
   QModelIndex mapFromSource(const QModelIndex &source_index) const override;
   QModelIndex mapToSource(const QModelIndex &proxy_index) const override;
 
-  // QAbstractItemModel
   QModelIndex index(int row, int column, const QModelIndex &parent = QModelIndex()) const override;
   QModelIndex parent(const QModelIndex &child) const override;
   int rowCount(const QModelIndex &parent = QModelIndex()) const override;
@@ -84,17 +81,26 @@ class Queue : public QAbstractProxyModel {
   void TotalLengthChanged(const quint64 length);
   void ItemCountChanged(const int count);
   void SummaryTextChanged(const QString &message);
+  void TracksAboutToBeRemoved(const int first_row);
+  void TracksRemoved();
 
  private Q_SLOTS:
-  void SourceDataChanged(const QModelIndex &top_left, const QModelIndex &bottom_right);
+  void SourceDataChanged(const QModelIndex &top_left, const QModelIndex &bottom_right, const QList<int> &roles);
   void SourceLayoutChanged();
   void UpdateTotalLength();
 
  private:
+  int ProxyRow(const int source_row) const;
+  void InsertTracks(const int row, const QModelIndexList &source_indexes);
+  void RemoveTracks(QList<int> &proxy_rows);
+  void MoveTracksToRows(const QList<int> &new_rows);
+
+ private:
   QList<QPersistentModelIndex> source_indexes_;
+  mutable QHash<QPersistentModelIndex, int> proxy_rows_;
+  mutable bool proxy_rows_valid_;
   const Playlist *playlist_;
   quint64 total_length_ns_;
-  QMetaObject::Connection signal_item_count_changed_;
 };
 
 #endif  // QUEUE_H

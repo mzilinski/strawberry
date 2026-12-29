@@ -52,8 +52,8 @@
 #include "constants/appearancesettings.h"
 #include "constants/filefilterconstants.h"
 #include "utilities/styleutils.h"
+#include "core/logging.h"
 #include "core/iconloader.h"
-#include "core/stylehelper.h"
 #include "core/settings.h"
 #include "core/appearance.h"
 #include "widgets/fancytabwidget.h"
@@ -69,7 +69,7 @@ AppearanceSettingsPage::AppearanceSettingsPage(SettingsDialog *dialog, SharedPtr
       ui_(new Ui_AppearanceSettingsPage),
       appearance_(appearance),
       original_style_(QApplication::style() ? QApplication::style()->objectName() : QString()),
-      system_palette_(QApplication::palette()),
+      system_palette_(appearance->system_palette()),
       original_dark_mode_(false),
       original_use_custom_color_set_(false),
       background_image_type_(BackgroundImageType::Default) {
@@ -192,7 +192,7 @@ void AppearanceSettingsPage::Load() {
   }
   else {
     ui_->playlist_playing_song_color_system->setChecked(true);
-    current_playlist_playing_song_color_ = StyleHelper::highlightColor();
+    current_playlist_playing_song_color_ = Utilities::StyleHighlightColor();
   }
   UpdateColorSelectorColor(ui_->select_playlist_playing_song_color, current_playlist_playing_song_color_);
   PlaylistPlayingSongColorSystem(ui_->playlist_playing_song_color_system->isChecked());
@@ -487,6 +487,7 @@ void AppearanceSettingsPage::DarkModeToggled(const bool checked) {
 
 }
 
+// Human-readable label for a palette color role.
 QString AppearanceSettingsPage::ColorRoleLabel(const QPalette::ColorRole color_role) {
 
   switch (color_role) {
@@ -506,6 +507,7 @@ QString AppearanceSettingsPage::ColorRoleLabel(const QPalette::ColorRole color_r
 
 }
 
+// Create a color selector button for each palette role in the custom colors layout.
 void AppearanceSettingsPage::CreateColorSelectors() {
 
   QFormLayout *layout = ui_->layout_custom_colors;
@@ -538,6 +540,7 @@ void AppearanceSettingsPage::SelectColor(const QPalette::ColorRole role) {
 
 }
 
+// Apply current_colors_ to the application palette (live preview).
 void AppearanceSettingsPage::ApplyCustomColors() {
   Appearance::SetCustomPaletteColors(current_colors_);
 }
@@ -573,7 +576,9 @@ void AppearanceSettingsPage::UseCustomColorSetOptionChanged(const bool checked) 
 void AppearanceSettingsPage::ResetToDefaultColors() {
 
   // Reset the custom color set back to the system default colors.
-  const QPalette &p = system_palette_;
+  // The system colors can have changed since the system palette was saved, for example with dark mode, so get the current ones by applying it.
+  QApplication::setPalette(system_palette_);
+  const QPalette p = QApplication::palette();
   for (const Appearance::ColorRole &color_role : Appearance::ColorRoles()) {
     current_colors_[color_role.role] = p.color(color_role.role);
   }
@@ -651,7 +656,7 @@ void AppearanceSettingsPage::TabBarSelectBGColor() {
 void AppearanceSettingsPage::PlaylistPlayingSongColorSystem(const bool checked) {
 
   if (checked) {
-    current_playlist_playing_song_color_ = StyleHelper::highlightColor();
+    current_playlist_playing_song_color_ = Utilities::StyleHighlightColor();
     UpdateColorSelectorColor(ui_->select_playlist_playing_song_color, current_playlist_playing_song_color_);
   }
   ui_->layout_playlist_playing_song_color_custom->setEnabled(!checked);

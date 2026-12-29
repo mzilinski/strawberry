@@ -26,27 +26,28 @@
 #include <QString>
 #include <QTemporaryFile>
 
-// Helper for writing to files on filesystems that do not support the random, in-place writes TagLib performs when a tag's size changes, currently GVFS mounts (GNOME's virtual filesystem, e.g. /run/user/<uid>/gvfs/... or the older ~/.gvfs/...).
-// Those mounts expose backends such as sftp, smb and mtp where the whole file has to be rewritten instead.
-// For such files this edits a local temporary copy (with the same extension so TagLib detects the type) and, once TagLib is done, the caller copies it back over the original with a full sequential write via Commit().
-// For ordinary files (and other FUSE filesystems like sshfs, which do support in-place writes) it is a no-op passthrough. The temporary file is removed when the guard goes out of scope.
 class FileWriteGuard {
+
+  friend class FileWriteGuardTest;
+
  public:
   explicit FileWriteGuard(const QString &filename);
 
-  // Whether the file needs to be edited via a temporary copy.
   bool active() const { return active_; }
 
-  // Prepares the working file (copies the original to a local temporary file when needed). Returns false on failure.
   bool Init();
 
-  // The file TagLib should open (a local temporary copy when needed, otherwise the original).
   const QString &working_filename() const { return working_filename_; }
 
-  // Copies the edited temporary file back over the original. Only call after the TagLib stream has been closed so all data is flushed. A no-op for ordinary files.
   bool Commit();
 
  private:
+  static QString ResolveLink(const QString &filename);
+
+#ifdef HAVE_GIO
+  static QString ResolveLinkWithGIO(const QString &filename);
+#endif
+
   QString filename_;
   QString working_filename_;
   bool active_;

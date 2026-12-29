@@ -36,6 +36,7 @@ constexpr char kDownloadAlbumCovers[] = "download_albumcovers";
 constexpr char kLastUpdate[] = "last_update";
 constexpr char kLastFullSync[] = "last_full_sync";
 constexpr char kRejectedSongIds[] = "rejected_song_ids";
+constexpr char kSongsServer[] = "songs_server";
 
 constexpr bool kDefaultEnabled = false;
 constexpr bool kDefaultVerifyCertificate = true;

@@ -1,6 +1,6 @@
 /*
  * Strawberry Music Player
- * Copyright 2018-2024, Jonas Kvinge <jonas@jkvinge.net>
+ * Copyright 2018-2026, Jonas Kvinge <jonas@jkvinge.net>
  *
  * Strawberry is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,9 +20,17 @@
 #ifndef GSTSTARTUP_H
 #define GSTSTARTUP_H
 
+#include <QString>
+
 namespace GstStartup {
-void Initialize();
+
 void SetEnvironment();
+void SetHTTPEnvironment();
+
+bool Initialize(QString &error);
+
+bool CreateFingerprint(const QString &filename);
+
 }  // namespace GstStartup
 
 #endif  // GSTSTARTUP_H

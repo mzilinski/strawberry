@@ -35,12 +35,13 @@
 
 class ScrobblerSettingsService;
 class SubsonicService;
+class StreamingServices;
 
 class SubsonicScrobbler : public ScrobblerService {
   Q_OBJECT
 
  public:
-  explicit SubsonicScrobbler(const SharedPtr<ScrobblerSettingsService> settings, const SharedPtr<NetworkAccessManager> network, const SharedPtr<SubsonicService> service, QObject *parent = nullptr);
+  explicit SubsonicScrobbler(const SharedPtr<ScrobblerSettingsService> settings, const SharedPtr<NetworkAccessManager> network, const SharedPtr<StreamingServices> streaming_services, QObject *parent = nullptr);
 
   void ReloadSettings() override;
 
@@ -66,26 +67,22 @@ class SubsonicScrobbler : public ScrobblerService {
   void WriteCache() override {}
 
  protected:
-  // Sends the scrobble to the Subsonic server, virtual for the tests.
   virtual void SendScrobble(const QString &song_id, const QDateTime &time);
 
  private:
   void SendScrobbles();
 
-  // The song and time of a scrobble that is pending, since another song can be playing when the scrobble is sent.
   struct PendingScrobble {
     QString song_id;
     QDateTime time;
   };
 
-  const SharedPtr<SubsonicService> service_;
+  const SharedPtr<StreamingServices> streaming_services_;
   bool enabled_;
   bool submitted_;
   Song song_playing_;
   QDateTime time_;
-  // Whether the song playing was added to the pending scrobbles, it's only scrobbled once, also after the pending scrobbles were sent.
   bool scrobbled_;
-  // The scrobbles waiting for the submit delay, or for scrobbling to be switched on or offline mode to be switched off.
   QList<PendingScrobble> pending_scrobbles_;
   QTimer timer_send_scrobbles_;
 };

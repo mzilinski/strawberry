@@ -34,6 +34,7 @@
 
 #include "core/song.h"
 #include "core/songmimedata.h"
+#include "utilities/modelutils.h"
 #include "filterparser/filterparser.h"
 #include "filterparser/filtertree.h"
 #include "collectionbackend.h"
@@ -80,7 +81,13 @@ bool CollectionFilter::filterAcceptsRow(const int source_row, const QModelIndex 
 
   if (!item->metadata.is_valid() || !AcceptsSong(item->metadata, duplicate_song_ids_)) return false;
 
-  return filter_string_.isEmpty() || (filter_tree_ && filter_tree_->accept(item->metadata));
+  return FilterStringAccepts(item->metadata);
+
+}
+
+bool CollectionFilter::FilterStringAccepts(const Song &song) const {
+
+  return filter_string_.isEmpty() || (filter_tree_ && filter_tree_->accept(song));
 
 }
 
@@ -98,10 +105,10 @@ bool CollectionFilter::AcceptsSong(const Song &song, const QSet<int> &duplicate_
 
 }
 
-void CollectionFilter::CalculateFilterData(QSet<int> *duplicate_song_ids, QSet<QString> *divider_keys) const {
+void CollectionFilter::CalculateFilterData(QSet<int> &duplicate_song_ids, QSet<QString> &divider_keys) const {
 
-  duplicate_song_ids->clear();
-  divider_keys->clear();
+  duplicate_song_ids.clear();
+  divider_keys.clear();
 
   CollectionModel *model = qobject_cast<CollectionModel*>(sourceModel());
   if (!model || !HasSongFilter()) return;
@@ -119,20 +126,20 @@ void CollectionFilter::CalculateFilterData(QSet<int> *duplicate_song_ids, QSet<Q
     for (const QList<int> &song_ids : std::as_const(song_ids_by_key)) {
       if (song_ids.count() < 2) continue;
       for (const int song_id : song_ids) {
-        duplicate_song_ids->insert(song_id);
+        duplicate_song_ids.insert(song_id);
       }
     }
   }
 
   // A divider is shown when one of the top level items below it has a song that is shown.
   for (const CollectionItem *node : song_nodes) {
-    if (!AcceptsSong(node->metadata, *duplicate_song_ids)) continue;
+    if (!AcceptsSong(node->metadata, duplicate_song_ids)) continue;
     const CollectionItem *top_level_item = node;
     while (top_level_item->parent && top_level_item->parent->parent) {
       top_level_item = top_level_item->parent;
     }
     if (!top_level_item->divider_key.isEmpty()) {
-      divider_keys->insert(top_level_item->divider_key);
+      divider_keys.insert(top_level_item->divider_key);
     }
   }
 
@@ -162,7 +169,7 @@ void CollectionFilter::SetFilterMode(const CollectionFilterOptions::FilterMode f
 
   BeginRowsFilterChange();
   filter_options_.set_filter_mode(filter_mode);
-  CalculateFilterData(&duplicate_song_ids_, &visible_divider_keys_);
+  CalculateFilterData(duplicate_song_ids_, visible_divider_keys_);
   EndRowsFilterChange();
 
 }
@@ -173,13 +180,14 @@ void CollectionFilter::SetFilterMaxAge(const int filter_max_age) {
 
   BeginRowsFilterChange();
   filter_options_.set_max_age(filter_max_age);
-  CalculateFilterData(&duplicate_song_ids_, &visible_divider_keys_);
+  CalculateFilterData(duplicate_song_ids_, visible_divider_keys_);
   EndRowsFilterChange();
 
   ScheduleMaxAgeUpdate();
 
 }
 
+// Starts the timer for when the next shown song becomes older than the age filter.
 void CollectionFilter::ScheduleMaxAgeUpdate() {
 
   timer_max_age_->stop();
@@ -210,6 +218,7 @@ void CollectionFilter::ScheduleMaxAgeUpdate() {
 
 }
 
+// Moves the age cutoff to the current time, and hides the songs which became older than the age, or shows songs again when the system clock was set back.
 void CollectionFilter::MaxAgeUpdate() {
 
   if (filter_options_.max_age() == -1) return;
@@ -237,7 +246,7 @@ void CollectionFilter::MaxAgeUpdate() {
   if (songs_changed) {
     BeginRowsFilterChange();
     filter_options_.set_max_age_cutoff(new_cutoff);
-    CalculateFilterData(&duplicate_song_ids_, &visible_divider_keys_);
+    CalculateFilterData(duplicate_song_ids_, visible_divider_keys_);
     EndRowsFilterChange();
   }
   else {
@@ -254,11 +263,12 @@ void CollectionFilter::SetFilterMinRating(const float filter_min_rating) {
 
   BeginRowsFilterChange();
   filter_options_.set_min_rating(filter_min_rating);
-  CalculateFilterData(&duplicate_song_ids_, &visible_divider_keys_);
+  CalculateFilterData(duplicate_song_ids_, visible_divider_keys_);
   EndRowsFilterChange();
 
 }
 
+// Updates what depends on all the songs, like which songs are duplicates, when songs were added or removed, or data used by the filters was changed.
 void CollectionFilter::SongsChanged() {
 
   if (!HasSongFilter()) return;
@@ -268,7 +278,7 @@ void CollectionFilter::SongsChanged() {
 
   QSet<int> duplicate_song_ids;
   QSet<QString> divider_keys;
-  CalculateFilterData(&duplicate_song_ids, &divider_keys);
+  CalculateFilterData(duplicate_song_ids, divider_keys);
   if (duplicate_song_ids == duplicate_song_ids_ && divider_keys == visible_divider_keys_) return;
 
   BeginRowsFilterChange();
@@ -280,6 +290,8 @@ void CollectionFilter::SongsChanged() {
 
 void CollectionFilter::SetFilterString(const QString &filter_string) {
 
+  BeginRowsFilterChange();
+
   filter_string_ = filter_string;
 
   if (filter_string.isEmpty()) {
@@ -290,7 +302,7 @@ void CollectionFilter::SetFilterString(const QString &filter_string) {
     filter_tree_.reset(p.parse());
   }
 
-  setFilterFixedString(filter_string);
+  EndRowsFilterChange();
 
 }
 
@@ -305,7 +317,8 @@ QMimeData *CollectionFilter::mimeData(const QModelIndexList &indexes) const {
 
   QSet<int> song_ids;
   QList<QUrl> urls;
-  for (const QModelIndex &idx : indexes) {
+  const QModelIndexList sorted_indexes = Utilities::IndexesInTreeOrder(indexes);
+  for (const QModelIndex &idx : sorted_indexes) {
     const QModelIndex source_index = mapToSource(idx);
     CollectionItem *item = collection_model->IndexToItem(source_index);
     GetChildSongs(item, song_ids, urls, data->songs);
@@ -318,6 +331,7 @@ QMimeData *CollectionFilter::mimeData(const QModelIndexList &indexes) const {
 
 }
 
+// Returns the songs below the indexes of this model which are not hidden by the filter.
 SongList CollectionFilter::GetChildSongs(const QModelIndexList &indexes) const {
 
   CollectionModel *collection_model = qobject_cast<CollectionModel*>(sourceModel());
@@ -326,7 +340,8 @@ SongList CollectionFilter::GetChildSongs(const QModelIndexList &indexes) const {
   QSet<int> song_ids;
   QList<QUrl> urls;
   SongList songs;
-  for (const QModelIndex &idx : indexes) {
+  const QModelIndexList sorted_indexes = Utilities::IndexesInTreeOrder(indexes);
+  for (const QModelIndex &idx : sorted_indexes) {
     GetChildSongs(collection_model->IndexToItem(mapToSource(idx)), song_ids, urls, songs);
   }
 
@@ -342,7 +357,7 @@ void CollectionFilter::GetChildSongs(CollectionItem *item, QSet<int> &song_ids, 
   switch (item->type) {
     case CollectionItem::Type::Container:{
       QList<CollectionItem*> children = item->children;
-      std::sort(children.begin(), children.end(), std::bind(&CollectionModel::CompareItems, collection_model, std::placeholders::_1, std::placeholders::_2));
+      std::stable_sort(children.begin(), children.end(), std::bind(&CollectionModel::CompareItems, collection_model, std::placeholders::_1, std::placeholders::_2));
       for (CollectionItem *child : children) {
         GetChildSongs(child, song_ids, urls, songs);
       }
@@ -351,9 +366,9 @@ void CollectionFilter::GetChildSongs(CollectionItem *item, QSet<int> &song_ids, 
     case CollectionItem::Type::Song:{
       const QModelIndex idx = collection_model->ItemToIndex(item);
       if (filterAcceptsRow(idx.row(), idx.parent())) {
-        urls << item->metadata.url();
         if (!song_ids.contains(item->metadata.id())) {
           song_ids.insert(item->metadata.id());
+          urls << item->metadata.url();
           songs << item->metadata;
         }
       }

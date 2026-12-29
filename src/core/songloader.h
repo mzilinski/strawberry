@@ -45,7 +45,7 @@
 
 class QTimer;
 class UrlHandlers;
-class TagReaderClient;
+class TaggerClient;
 class CollectionBackendInterface;
 class PlaylistParser;
 class ParserBase;
@@ -61,7 +61,7 @@ class SongLoader : public QObject {
  public:
   explicit SongLoader(const SharedPtr<UrlHandlers> url_handlers,
                       const SharedPtr<CollectionBackendInterface> collection_backend,
-                      const SharedPtr<TagReaderClient> tagreader_client,
+                      const SharedPtr<TaggerClient> tagger_client,
                       QObject *parent = nullptr);
 
   ~SongLoader() override;
@@ -79,15 +79,13 @@ class SongLoader : public QObject {
   int timeout() const { return timeout_; }
   void set_timeout(int msec) { timeout_ = msec; }
 
-  // If Success is returned the songs are fully loaded. If BlockingLoadRequired is returned LoadFilenamesBlocking() needs to be called next.
   Result Load(const QUrl &url);
-  // Loads the files with only filenames. When finished, songs() contains a complete list of all Song objects, but without metadata.
-  // This method is blocking, do not call it from the UI thread.
   SongLoader::Result LoadFilenamesBlocking();
-  // Completely load songs previously loaded with LoadFilenamesBlocking().
-  // When finished, the Song objects in songs() contain metadata now. This method is blocking, do not call it from the UI thread.
   void LoadMetadataBlocking();
+  void LoadFirstMetadataBlocking();
+  void EffectiveSongLoad(Song &song);
   Result LoadAudioCD();
+  void Stop();
 
   QStringList errors() const;
 
@@ -122,8 +120,8 @@ class SongLoader : public QObject {
   Result LoadLocal(const QString &filename);
   SongList CollectionSongs(const QString &filename) const;
   SongLoader::Result LoadLocalAsync(const QString &filename);
-  void EffectiveSongLoad(Song *song);
-  Result LoadLocalPartial(const QString &filename);
+  bool IsMediaFile(const QString &filename) const;
+  Result LoadCueSheet(const QString &media_filename, const QString &cue_filename, SongList &songs, const bool collection_lookup, const bool report_errors);
   void LoadLocalDirectory(const QString &filename);
   void LoadPlaylist(ParserBase *parser, const QString &filename);
 
@@ -131,7 +129,6 @@ class SongLoader : public QObject {
 
   Result LoadRemote();
 
-  // GStreamer callbacks
   static void TypeFound(GstElement *typefind, const uint probability, GstCaps *caps, void *self);
   static GstPadProbeReturn DataReady(GstPad *pad, GstPadProbeInfo *info, gpointer self);
   static GstBusSyncReply BusCallbackSync(GstBus *bus, GstMessage *msg, gpointer self);
@@ -142,6 +139,7 @@ class SongLoader : public QObject {
   bool IsPipelinePlaying();
   bool ChangeState(const State from, const State to);
   bool SetStateFinished();
+  QUrl RedirectedUrl() const;
   void StopTypefindAsync(const bool success, const QString &error = QString());
   void CleanupPipeline();
 
@@ -156,17 +154,15 @@ class SongLoader : public QObject {
 
   const SharedPtr<UrlHandlers> url_handlers_;
   const SharedPtr<CollectionBackendInterface> collection_backend_;
-  const SharedPtr<TagReaderClient> tagreader_client_;
+  const SharedPtr<TaggerClient> tagger_client_;
   QTimer *timeout_timer_;
   PlaylistParser *playlist_parser_;
   CueParser *cue_parser_;
 
-  // For async loads
   std::function<Result()> preload_func_;
   QString mime_type_;
   QByteArray buffer_;
   ParserBase *parser_;
-  // Changed from the GStreamer streaming thread and from the thread of this object.
   std::atomic<State> state_;
   int timeout_;
 
@@ -174,9 +170,9 @@ class SongLoader : public QObject {
   GstElement *typefind_;
   gulong buffer_probe_cb_id_;
   std::atomic<bool> end_of_stream_;
+  std::atomic<bool> stopped_;
 
   QThreadPool thread_pool_;
-  // The errors are added from the thread loading the songs, which can be a concurrent thread, and from the thread of this object.
   mutable QMutex mutex_errors_;
   QStringList errors_;
 

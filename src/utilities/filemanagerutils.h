@@ -23,9 +23,11 @@
 #include <QList>
 #include <QUrl>
 
+class QWidget;
+
 namespace Utilities {
 
-void OpenInFileBrowser(const QList<QUrl> &urls);
+void OpenInFileBrowser(const QList<QUrl> &urls, QWidget *parent = nullptr);
 
 }  // namespace Utilities
 

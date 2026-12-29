@@ -40,9 +40,6 @@ class StyleSheetLoader : public QObject {
  public:
   explicit StyleSheetLoader(QObject *parent = nullptr);
 
-  // Sets the given stylesheet on the given widget.
-  // If the stylesheet contains strings like %palette-[role], these get replaced with actual palette colours.
-  // The stylesheet is reloaded when the widget's palette changes.
   void SetStyleSheet(QWidget *widget, const QString &filename);
 
  protected:
@@ -57,7 +54,7 @@ class StyleSheetLoader : public QObject {
 
  private:
   void UpdateStyleSheet(QWidget *widget, SharedPtr<StyleSheetData> styledata);
-  static void ReplaceColor(QString *css, const QString &name, const QPalette &palette, const QPalette::ColorRole role);
+  static void ReplaceColor(QString &css, const QString &name, const QPalette &palette, const QPalette::ColorRole role);
 
  private:
   QHash<QWidget*, SharedPtr<StyleSheetData>> styledata_;

@@ -96,16 +96,15 @@ class StreamingSearchView : public QWidget {
 
   void SetSearchType(const StreamingService::SearchType type);
   void ApplyGroupBy(const CollectionModel::Grouping g);
+  void CheckCurrentGrouping(const CollectionModel::Grouping g);
 
   int SearchAsync(const QString &query, const StreamingService::SearchType type);
   void SearchAsync(const int id, const QString &query, const StreamingService::SearchType type);
   void SearchError(const int id, const QString &error);
   void CancelSearch(const int id);
-  // Whether the service's search ID belongs to the search that is shown.
   bool IsCurrentSearch(const int service_id) const;
 
   QString PixmapCacheKey(const Song &song) const;
-  // Returns the results for the songs that are not shown yet, and remembers them as shown.
   StreamingSearchModel::ResultList NewResults(const SongMap &songs);
 
  Q_SIGNALS:
@@ -149,6 +148,7 @@ class StreamingSearchView : public QWidget {
 
  public Q_SLOTS:
   void ReloadSettings();
+  void UpdateGroupByActions();
 
  private:
   SharedPtr<StreamingService> service_;
@@ -161,10 +161,8 @@ class StreamingSearchView : public QWidget {
   QList<QAction*> context_actions_;
   QAction *search_for_this_;
   QActionGroup *group_by_actions_;
+  QAction *group_by_separator_;
 
-  // Like graphics APIs have a front buffer and a back buffer, there's a front model and a back model
-  // The front model is the one that's shown in the UI and the back model is the one that lies in wait.
-  // current_model_ will point to either the front or the back model.
   StreamingSearchModel *front_model_;
   StreamingSearchModel *back_model_;
   StreamingSearchModel *current_model_;
@@ -183,9 +181,7 @@ class StreamingSearchView : public QWidget {
   int searches_next_id_;
 
   QMap<int, DelayedSearch> delayed_searches_;
-  // Maps the service's search ID to our search ID.
   QMap<int, int> pending_searches_;
-  // The IDs of the songs shown for the current search, since they are shown as they are received.
   QSet<QString> shown_song_ids_;
 
   QMap<quint64, CoverLoaderTask> cover_loader_tasks_;

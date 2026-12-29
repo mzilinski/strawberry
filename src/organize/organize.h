@@ -35,8 +35,11 @@
 #include <QMap>
 #include <QString>
 #include <QStringList>
+#include <QByteArray>
+#include <QTemporaryDir>
 
 #include "includes/shared_ptr.h"
+#include "includes/scoped_ptr.h"
 #include "core/song.h"
 #include "core/musicstorage.h"
 #include "organizeformat.h"
@@ -44,9 +47,10 @@
 class QThread;
 class QTimer;
 class QTimerEvent;
+class QImage;
 
 class TaskManager;
-class TagReaderClient;
+class TaggerClient;
 class MusicStorage;
 class Transcoder;
 
@@ -64,7 +68,7 @@ class Organize : public QObject {
   using NewSongInfoList = QList<NewSongInfo>;
 
   explicit Organize(const SharedPtr<TaskManager> task_manager,
-                    const SharedPtr<TagReaderClient> tagreader_client,
+                    const SharedPtr<TaggerClient> tagger_client,
                     const SharedPtr<MusicStorage> destination,
                     const OrganizeFormat &format,
                     const bool copy,
@@ -80,25 +84,17 @@ class Organize : public QObject {
 
   void Start();
 
-  // Returns the innermost of the collection or device directories containing the file, empty directories left by moving it are removed up to that directory.
-  // Returns an empty string when none of them contain the file.
   static QString OriginalRoot(const QStringList &roots, const QString &filename);
 
-  // Makes the destination filenames of the organized songs unique, so they don't overwrite each other.
   class UniqueFilenames {
    public:
-    // The current files of the songs in the destination are reserved, so other songs don't get their filename, which would overwrite them before they are organized.
     explicit UniqueFilenames(const QString &root = QString(), const SongList &songs = SongList());
 
-    // Returns the filename, or the filename with a number added when it's used by another song, like "foo(2).mp3".
-    // The song can keep its own current file, source_filename.
     QString Make(const QString &filename, const QString &source_filename = QString());
 
-    // Releases the reservation of the current file of a song, when it was moved, so other songs can use its filename.
     void Release(const QString &source_filename);
 
    private:
-    // The filenames are compared case-insensitively and in the same Unicode normalization form, since they are the same files on filesystems which don't distinguish them.
     static QString Key(const QString &filename);
     bool IsAvailable(const QString &filename, const QString &key, const QString &source_filename, const QString &source_key) const;
     QString RootRelativeKey(const QString &source_filename) const;
@@ -127,6 +123,11 @@ class Organize : public QObject {
   void SetSongProgress(const float progress, const bool transcoded = false);
   void UpdateProgress();
   Song::FileType CheckTranscode(const Song::FileType original_type) const;
+  QString AlbumCoverTempDirectory();
+  bool ScaleAlbumCover(QImage &image) const;
+  bool ScaledAlbumCoverData(const QByteArray &data, QByteArray &scaled_data) const;
+  bool AlbumCoverJpegData(const QByteArray &data, QByteArray &jpeg_data) const;
+  bool AlbumCoverFile(const QString &cover_filename, const QByteArray &embedded_cover_data, QString &filename, QString &error_text, QByteArray *cover_hash = nullptr, const bool snapshot = false);
   bool ShouldSkipFile(const QString &filename) const;
 
  private:
@@ -139,22 +140,30 @@ class Organize : public QObject {
     NewSongInfo song_info_;
     float transcode_progress_;
     QString transcoded_filename_;
+    QString albumcover_filename_;
     QString new_extension_;
     Song::FileType new_filetype_;
   };
 
+  bool PrepareAlbumCover(Task &task, Song &song, MusicStorage::CopyJob &job, QString &error_text);
+  QString AlbumCoverDestination(const MusicStorage::CopyJob &job) const;
+  void ReserveAlbumCoverDestination(const QString &cover_filename);
+  bool AlbumCoverDestinationIsUsed(const QString &cover_filename) const;
+  bool ExistingAlbumCoverIsOther(const MusicStorage::CopyJob &job) const;
+  QString OriginalRootOfMovedSong(const QString &filename);
+  bool DestinationIsOriginal(const MusicStorage::CopyJob &job) const;
+
   QThread *thread_;
   QThread *original_thread_;
   const SharedPtr<TaskManager> task_manager_;
-  const SharedPtr<TagReaderClient> tagreader_client_;
+  const SharedPtr<TaggerClient> tagger_client_;
   Transcoder *transcoder_;
   QTimer *process_files_timer_;
   const SharedPtr<MusicStorage> destination_;
-  // Read when created, they come from the device model, which can't be used from the thread the songs are organized in.
   const MusicStorage::TranscodeMode transcode_mode_;
   const Song::FileType transcode_format_;
+  const MusicStorage::AlbumCoverOptions albumcover_options_;
   QList<Song::FileType> supported_filetypes_;
-  // The destination filenames used so far, the extension of transcoded files is only known when they are copied.
   UniqueFilenames unique_filenames_;
 
   const OrganizeFormat format_;
@@ -162,8 +171,8 @@ class Organize : public QObject {
   const bool overwrite_;
   const bool albumcover_;
   const bool eject_after_;
-  // The collection and device directories of the songs and the root of the destination, empty directories left by moving songs are only removed inside these.
   QStringList original_roots_;
+  QHash<QString, QString> original_root_by_directory_;
   quint64 task_count_;
   const QString playlist_;
 
@@ -171,6 +180,14 @@ class Organize : public QObject {
   QList<Task> tasks_pending_;
   QMap<QString, Task> tasks_transcoding_;
   int tasks_complete_;
+
+  ScopedPtr<QTemporaryDir> albumcover_temp_dir_;
+  QHash<QString, QString> albumcover_files_;
+  QStringList albumcover_temp_keys_;
+  qint64 albumcover_temp_size_;
+  int albumcover_temp_count_;
+  QSet<QString> albumcover_destinations_;
+  QMultiHash<QByteArray, QString> albumcover_destinations_by_directory_;
 
   bool started_;
 
@@ -180,7 +197,6 @@ class Organize : public QObject {
 
   QStringList files_with_errors_;
   QStringList log_;
-  // The audio files of the skipped CUE sheet tracks, they are reported once for each file.
   QSet<QString> cue_files_skipped_;
 };
 

@@ -137,7 +137,7 @@ QMimeData *RadioModel::mimeData(const QModelIndexList &indexes) const {
   RadioMimeData *data = new RadioMimeData;
   QList<QUrl> urls;
   for (const QModelIndex &idx : indexes) {
-    GetChildSongs(IndexToItem(idx), &urls, &data->songs);
+    GetChildSongs(IndexToItem(idx), urls, data->songs);
   }
 
   data->setUrls(urls);
@@ -147,6 +147,7 @@ QMimeData *RadioModel::mimeData(const QModelIndexList &indexes) const {
 
 }
 
+// Replaces the channels, only the services with changed channels are updated, so the rest of the tree is left as it is.
 void RadioModel::SetChannels(const RadioChannelList &channels) {
 
   QMap<Song::Source, RadioChannelList> source_channels;
@@ -244,27 +245,30 @@ bool RadioModel::CompareItems(const RadioItem *a, const RadioItem *b) const {
   QVariant left(data(a, RadioModel::Role_SortText));
   QVariant right(data(b, RadioModel::Role_SortText));
 
-  if (left.metaType().id() == QMetaType::Int)
+  if (left.metaType().id() == QMetaType::Int) {
     return left.toInt() < right.toInt();
-  else return left.toString() < right.toString();
+  }
+
+  // Locale-aware like the sort model, so the channels are in the same order as in the radio view.
+  return QString::localeAwareCompare(left.toString(), right.toString()) < 0;
 
 }
 
-void RadioModel::GetChildSongs(RadioItem *item, QList<QUrl> *urls, SongList *songs) const {
+void RadioModel::GetChildSongs(RadioItem *item, QList<QUrl> &urls, SongList &songs) const {
 
   switch (item->type) {
     case RadioItem::Type::Service:{
       QList<RadioItem*> children = item->children;
-      std::sort(children.begin(), children.end(), std::bind(&RadioModel::CompareItems, this, std::placeholders::_1, std::placeholders::_2));
+      std::stable_sort(children.begin(), children.end(), std::bind(&RadioModel::CompareItems, this, std::placeholders::_1, std::placeholders::_2));
       for (RadioItem *child : children) {
         GetChildSongs(child, urls, songs);
       }
       break;
     }
     case RadioItem::Type::Channel:
-      if (!urls->contains(item->channel.url)) {
-        urls->append(item->channel.url);
-        songs->append(item->channel.ToSong());
+      if (!urls.contains(item->channel.url)) {
+        urls.append(item->channel.url);
+        songs.append(item->channel.ToSong());
       }
       break;
     default:
@@ -278,7 +282,7 @@ SongList RadioModel::GetChildSongs(const QModelIndexList &indexes) const {
   QList<QUrl> urls;
   SongList songs;
   for (const QModelIndex &idx : indexes) {
-    GetChildSongs(IndexToItem(idx), &urls, &songs);
+    GetChildSongs(IndexToItem(idx), urls, songs);
   }
   return songs;
 

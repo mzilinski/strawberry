@@ -83,8 +83,10 @@ Files: src/core/main.h
        src/globalshortcuts/globalshortcut.h
        src/globalshortcuts/globalshortcut-x11.cpp
        src/globalshortcuts/globalshortcut-win.cpp
-       src/globalshortcuts/keymapper_x11.h
-       src/globalshortcuts/keymapper_win.h
+       src/globalshortcuts/x11keymapper.cpp
+       src/globalshortcuts/x11keymapper.h
+       src/globalshortcuts/windowskeymapper.cpp
+       src/globalshortcuts/windowskeymapper.h
        src/lyrics/*
        src/scrobbler/*
        src/subsonic/*
@@ -166,8 +168,8 @@ Copyright: 2003-2005, Max Howell <max.howell@methylblue.com>
            2010, 2014, John Maguire <john.maguire@gmail.com>
 License: GPL-2+
 
-Files: src/analyzer/boomanalyzer.cpp
-       src/analyzer/boomanalyzer.h
+Files: src/analyzer/boombaseanalyzer.*
+       src/analyzer/boomanalyzer.*
 Copyright: 2004, Max Howell <max.howell@methylblue.com>
            2009-2010, David Sansome <davidsansome@gmail.com>
            2010, 2014, John Maguire <john.maguire@gmail.com>
@@ -175,8 +177,7 @@ Copyright: 2004, Max Howell <max.howell@methylblue.com>
            2014, Krzysztof Sobiecki <sobkas@gmail.com>
 License: GPL-2+
 
-Files: src/analyzer/rainbowanalyzer.cpp
-       src/analyzer/rainbowanalyzer.h
+Files: src/analyzer/rainbowbaseanalyzer.*
 Copyright: 2011, Tyler Rhodes <tyler.s.rhodes@gmail.com>
            2011-2012, 2014, David Sansome <me@davidsansome.com>
            2011, 2014, John Maguire <john.maguire@gmail.com>
@@ -184,6 +185,7 @@ Copyright: 2011, Tyler Rhodes <tyler.s.rhodes@gmail.com>
            2014, Krzysztof Sobiecki <sobkas@gmail.com>
            2014-2015, Mark Furneaux <mark@furneaux.ca>
            2015, Arun Narayanankutty <n.arun.lifescience@gmail.com>
+           2018-2026, Jonas Kvinge <jonas@jkvinge.net>
 License: GPL-2+
 
 Files: src/collection/savedgroupingmanager.*
@@ -243,11 +245,6 @@ License: GPL-2+
 Files: src/scrobbler/subsonicscrobbler.*
 Copyright: 2018-2021 Jonas Kvinge <jonas@jkvinge.net>
            2020 Pascal Below <spezifisch@below.fr>
-License: GPL-3+
-
-Files: src/core/stylehelper.cpp
-       src/core/stylehelper.h
-Copyright: 2016 The Qt Company Ltd.
 License: GPL-3+
 
 Files: 3rdparty/gstfastspectrum/gstfastspectrum.cpp

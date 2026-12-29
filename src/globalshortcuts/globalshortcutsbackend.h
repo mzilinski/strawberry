@@ -24,6 +24,7 @@
 #include "config.h"
 
 #include <QObject>
+#include <QStringList>
 #include <QString>
 
 class GlobalShortcutsManager;
@@ -51,6 +52,8 @@ class GlobalShortcutsBackend : public QObject {
   void Unregister();
 
   bool is_active() const { return active_; }
+
+  virtual void MarkShortcutsChanged(const QStringList &ids);
 
  Q_SIGNALS:
   void RegisterFinished(const bool success);

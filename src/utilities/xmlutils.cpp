@@ -1,7 +1,7 @@
 /*
  * Strawberry Music Player
  * Copyright 2010, David Sansome <me@davidsansome.com>
- * Copyright 2018-2021, Jonas Kvinge <jonas@jkvinge.net>
+ * Copyright 2018-2026, Jonas Kvinge <jonas@jkvinge.net>
  *
  * Strawberry is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,6 +25,8 @@
 
 namespace Utilities {
 
+// Reads all children of the current element,
+// and returns with the stream reader either on the EndElement for the current element, or the end of the file - whichever came first.
 void ConsumeCurrentElement(QXmlStreamReader *reader) {
 
   int level = 1;
@@ -38,6 +40,8 @@ void ConsumeCurrentElement(QXmlStreamReader *reader) {
 
 }
 
+// Advances the stream reader until it finds an element with the given name.
+// Returns false if the end of the document was reached before finding a matching element.
 bool ParseUntilElement(QXmlStreamReader *reader, const QString &name) {
 
   while (!reader->atEnd()) {
@@ -50,15 +54,13 @@ bool ParseUntilElement(QXmlStreamReader *reader, const QString &name) {
 
 }
 
+// Like ParseUntilElement(), but the case of the names doesn't matter, neither in the document nor in the given name.
 bool ParseUntilElementCI(QXmlStreamReader *reader, const QString &name) {
 
   while (!reader->atEnd()) {
     QXmlStreamReader::TokenType type = reader->readNext();
-    if (type == QXmlStreamReader::StartElement) {
-      QString element = reader->name().toString().toLower();
-      if (element == name) {
-        return true;
-      }
+    if (type == QXmlStreamReader::StartElement && reader->name().compare(name, Qt::CaseInsensitive) == 0) {
+      return true;
     }
   }
 

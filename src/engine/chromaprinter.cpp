@@ -41,6 +41,7 @@
 #include "chromaprinter.h"
 #include "core/logging.h"
 #include "core/signalchecker.h"
+#include "engine/gstthreadtaskpool.h"
 
 using namespace Qt::Literals::StringLiterals;
 
@@ -85,6 +86,7 @@ QString Chromaprinter::LastError() const {
   return last_error_;
 }
 
+// last_error_ is written from NewPadCallback/NewBufferCallback on the GStreamer streaming thread and read/written from the calling thread's bus-polling loop, so every access goes through these, each locking mutex_last_error_.
 void Chromaprinter::ClearLastError() {
   const QMutexLocker locker(&mutex_last_error_);
   last_error_.clear();
@@ -95,6 +97,7 @@ void Chromaprinter::SetLastError(const QString &error) {
   last_error_ = error;
 }
 
+// Preserves first-error-wins: only stores error if last_error_ is currently empty.
 void Chromaprinter::SetLastErrorIfEmpty(const QString &error) {
   const QMutexLocker locker(&mutex_last_error_);
   if (last_error_.isEmpty()) {
@@ -132,6 +135,7 @@ GstElement *Chromaprinter::CreateElement(const QString &factory_name, GstElement
 
 }
 
+// Shared by CreateFingerprint()/CreateFullFingerprint(). legacy switches the caps filter, adds the fixed-rate resample stage, limits the decode to the first 30 seconds, and uses the shorter timeout.
 QString Chromaprinter::CreateFingerprintInternal(const bool legacy) {
 
   Q_ASSERT(qobject_cast<QApplication*>(QCoreApplication::instance()) == nullptr || QThread::currentThread() != qApp->thread());
@@ -225,6 +229,8 @@ QString Chromaprinter::CreateFingerprintInternal(const bool legacy) {
   g_object_set(G_OBJECT(queue), "max-size-bytes", 8 * 1024 * 1024, nullptr);
 
   GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(pipeline));
+  // The fingerprints are made in the collection watcher thread, which has the idle priority, so with older GLib the streaming threads need their own threads.
+  gst_bus_set_sync_handler(bus, GstBackgroundTaskPoolBusSyncHandler, nullptr, nullptr);
 
   auto teardown_pipeline = [&]() {
     gst_object_unref(bus);
@@ -408,10 +414,17 @@ QString Chromaprinter::CreateFingerprintInternal(const bool legacy) {
 
 }
 
+// Creates a fingerprint from the song using the same fixed 11025Hz mono, first-30-seconds algorithm the decode pipeline used before it was hardened.
+// This method is blocking, so you want to call it in another thread.
+// Returns an empty string if no fingerprint could be created.
+// Song tracking in CollectionWatcher matches moved/renamed files by comparing this fingerprint against values already stored in the collection database, so this must keep producing output identical to what existing libraries were fingerprinted with, independently of any future changes to CreateFullFingerprint().
 QString Chromaprinter::CreateFingerprint() {
   return CreateFingerprintInternal(true);
 }
 
+// Creates a fingerprint using the hardened decode pipeline: native sample rate/channels and up to 120 seconds of audio.
+// This method is blocking, so you want to call it in another thread.
+// Returns an empty string if no fingerprint could be created.
 QString Chromaprinter::CreateFullFingerprint() {
   return CreateFingerprintInternal(false);
 }

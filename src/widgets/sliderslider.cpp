@@ -19,6 +19,8 @@
 *                                                                         *
 ***************************************************************************/
 
+#include <algorithm>
+
 #include <QApplication>
 #include <QSlider>
 #include <QStyle>
@@ -58,6 +60,7 @@ void SliderSlider::setValue(int new_value) {
 
 }
 
+// The value is flipped for vertical sliders.
 int SliderSlider::adjustValue(int v) const {
   int mp = (minimum() + maximum()) / 2;
   return orientation() == Qt::Vertical ? mp - (v - mp) : v;
@@ -160,7 +163,7 @@ void SliderSlider::wheelEvent(QWheelEvent *e) {
 
   // Position Slider (horizontal)
   int step = e->angleDelta().y() * 1500 / 18;
-  int nval = qBound(minimum(), QSlider::value() + step, maximum());
+  int nval = std::clamp(QSlider::value() + step, minimum(), maximum());
 
   QSlider::setValue(nval);
 

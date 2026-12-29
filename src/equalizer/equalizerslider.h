@@ -29,7 +29,6 @@
 
 class Ui_EqualizerSlider;
 
-// Contains the slider and the label
 class EqualizerSlider : public QWidget {
   Q_OBJECT
 
@@ -43,7 +42,7 @@ class EqualizerSlider : public QWidget {
  Q_SIGNALS:
   void ValueChanged(const int value);
 
- public Q_SLOTS:
+ private Q_SLOTS:
   void OnValueChanged(const int value);
 
  private:

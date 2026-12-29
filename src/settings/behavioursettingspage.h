@@ -2,7 +2,7 @@
  * Strawberry Music Player
  * This file was part of Clementine.
  * Copyright 2010, David Sansome <me@davidsansome.com>
- * Copyright 2019-2021, Jonas Kvinge <jonas@jkvinge.net>
+ * Copyright 2019-2026, Jonas Kvinge <jonas@jkvinge.net>
  *
  * Strawberry is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -29,6 +29,7 @@
 #include <QString>
 
 #include "settingspage.h"
+#include "credentialsmanager/credentialsmanager.h"
 
 class SettingsDialog;
 class Ui_BehaviourSettingsPage;
@@ -45,10 +46,14 @@ class BehaviourSettingsPage : public SettingsPage {
 
  private Q_SLOTS:
   void ShowTrayIconToggled(const bool on);
+  void CredentialsBackendChanged();
 
  private:
   Ui_BehaviourSettingsPage *ui_;
   QMap<QString, QString> language_map_;
+  CredentialsManager::BackendType credentials_backend_;
+  CredentialsManager::BackendType credentials_auto_backend_;
+  int credentials_backend_index_;
 };
 
 #endif  // BEHAVIOURSETTINGSPAGE_H

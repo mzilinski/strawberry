@@ -20,6 +20,7 @@
  */
 
 #include <algorithm>
+#include <utility>
 
 #include <QObject>
 #include <QIODevice>
@@ -48,15 +49,15 @@ using namespace Qt::Literals::StringLiterals;
 
 const int PlaylistParser::kMagicSize = 512;
 
-PlaylistParser::PlaylistParser(const SharedPtr<TagReaderClient> tagreader_client, const SharedPtr<CollectionBackendInterface> collection_backend, QObject *parent) : QObject(parent), default_parser_(nullptr) {
+PlaylistParser::PlaylistParser(const SharedPtr<TaggerClient> tagger_client, const SharedPtr<CollectionBackendInterface> collection_backend, QObject *parent) : QObject(parent), default_parser_(nullptr) {
 
-  AddParser(new XSPFParser(tagreader_client, collection_backend, this));
-  AddParser(new M3UParser(tagreader_client, collection_backend, this));
-  AddParser(new PLSParser(tagreader_client, collection_backend, this));
-  AddParser(new ASXParser(tagreader_client, collection_backend, this));
-  AddParser(new AsxIniParser(tagreader_client, collection_backend, this));
-  AddParser(new CueParser(tagreader_client, collection_backend, this));
-  AddParser(new WplParser(tagreader_client, collection_backend, this));
+  AddParser(new XSPFParser(tagger_client, collection_backend, this));
+  AddParser(new M3UParser(tagger_client, collection_backend, this));
+  AddParser(new PLSParser(tagger_client, collection_backend, this));
+  AddParser(new ASXParser(tagger_client, collection_backend, this));
+  AddParser(new AsxIniParser(tagger_client, collection_backend, this));
+  AddParser(new CueParser(tagger_client, collection_backend, this));
+  AddParser(new WplParser(tagger_client, collection_backend, this));
 
 }
 
@@ -161,6 +162,7 @@ QString PlaylistParser::default_filter() const {
   return FilterForExtension(default_parser_, default_extension());
 }
 
+// Returns the save filter for the file extension, or an empty string if no parser can save it.
 QString PlaylistParser::save_filter(const QString &extension) const {
 
   ParserBase *parser = ParserForExtension(Type::Save, extension);
@@ -178,6 +180,7 @@ QString PlaylistParser::save_filter(const QString &extension) const {
 
 }
 
+// Returns the file extension of the save filter, or an empty string if it's not a save filter.
 QString PlaylistParser::save_extension(const QString &filter) const {
 
   for (ParserBase *parser : parsers_) {
@@ -224,6 +227,15 @@ ParserBase *PlaylistParser::ParserForMagic(const QByteArray &data, const QString
     }
   }
   return nullptr;
+
+}
+
+// Stops all the parsers, see ParserBase::Stop().
+void PlaylistParser::Stop() {
+
+  for (ParserBase *parser : std::as_const(parsers_)) {
+    parser->Stop();
+  }
 
 }
 

@@ -60,12 +60,14 @@ class DeviceProperties : public QDialog {
   void UpdateHardwareInfo();
   void AddHardwareInfo(const int row, const QString &key, const QString &value);
   void LoadTranscodeMode();
+  void LoadAlbumCoverOptions();
   void UpdateFormats();
 
  private Q_SLOTS:
   void ModelChanged();
   void OpenDevice();
   void UpdateFormatsFinished();
+  void AlbumCoverCopyToggled(const bool checked);
 
  private:
   Ui_DeviceProperties *ui_;
@@ -74,7 +76,7 @@ class DeviceProperties : public QDialog {
   QPersistentModelIndex index_;
 
   bool updating_formats_;
-  QPointer<ConnectedDevice> formats_device_;  // The device the formats are loaded for, the formats are not changed by a scan or copy.
+  QPointer<ConnectedDevice> formats_device_;
   QList<Song::FileType> supported_formats_;
 };
 

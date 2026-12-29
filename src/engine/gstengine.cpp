@@ -267,6 +267,13 @@ bool GstEngine::Load(const QUrl &media_url, const QUrl &stream_url, const Engine
   GstEnginePipelinePtr old_pipeline = current_pipeline_;
   current_pipeline_ = pipeline;
 
+  // A fade out to pause was for the previous pipeline, the new pipeline isn't faded out, so it's not faded in when it's unpaused.
+  // The fade out to pause is stopped here, otherwise starting playback stops it later, and that marks the new pipeline as faded out.
+  if (fadeout_pause_pipeline_) {
+    StopFadeoutPause();
+  }
+  has_faded_out_to_pause_ = false;
+
   if (old_pipeline) {
     if (crossfade && old_pipeline->fading_enabled() && !old_pipeline->exclusive_mode() && !AnyExclusivePipelineActive() && !fadeout_pipelines_.contains(old_pipeline->id())) {
       StartFadeout(old_pipeline);
@@ -388,6 +395,8 @@ void GstEngine::Stop(const bool stop_after) {
   if (fadeout_pause_pipeline_) {
     StopFadeoutPause();
   }
+  // The pipeline is removed, so the next pipeline isn't faded in when it's unpaused.
+  has_faded_out_to_pause_ = false;
 
   if (current_pipeline_) {
     if (fadeout_enabled_ && !stop_after && current_pipeline_->fading_enabled() && !AnyExclusivePipelineActive()) {
@@ -685,6 +694,7 @@ void GstEngine::SetStereoBalancerEnabled(const bool enabled) {
 
 }
 
+// Set Stereo balance, range -1.0f..1.0f
 void GstEngine::SetStereoBalance(const float value) {
 
   stereo_balance_ = value;
@@ -699,6 +709,7 @@ void GstEngine::SetEqualizerEnabled(const bool enabled) {
 
 }
 
+// Set equalizer preamp and gains, range -100..100. Gains are 10 values.
 void GstEngine::SetEqualizerParameters(const int preamp, const QList<int> &band_gains) {
 
   equalizer_preamp_ = preamp;
@@ -741,6 +752,16 @@ void GstEngine::timerEvent(QTimerEvent *e) {
       }
     }
   }
+
+}
+
+void GstEngine::PipelineAboutToFinish(const int pipeline_id) {
+
+  if (!current_pipeline_ || current_pipeline_->id() != pipeline_id) {
+    return;
+  }
+
+  EmitAboutToFinish();
 
 }
 
@@ -977,7 +998,7 @@ void GstEngine::StartFadeout(GstEnginePipelinePtr pipeline) {
   QObject::disconnect(&*pipeline, &GstEnginePipeline::BufferingFinished, this, &GstEngine::BufferingFinished);
   QObject::disconnect(&*pipeline, &GstEnginePipeline::VolumeChanged, this, &EngineBase::UpdateVolume);
   QObject::disconnect(&*pipeline, &GstEnginePipeline::MuteChanged, this, &EngineBase::UpdateMute);
-  QObject::disconnect(&*pipeline, &GstEnginePipeline::AboutToFinish, this, &EngineBase::EmitAboutToFinish);
+  QObject::disconnect(&*pipeline, &GstEnginePipeline::AboutToFinish, this, &GstEngine::PipelineAboutToFinish);
 
   fadeout_pipelines_.insert(pipeline->id(), pipeline);
   pipeline->RemoveAllBufferConsumers();
@@ -1067,7 +1088,7 @@ GstEnginePipelinePtr GstEngine::CreatePipeline() {
   QObject::connect(&*pipeline, &GstEnginePipeline::BufferingFinished, this, &GstEngine::BufferingFinished);
   QObject::connect(&*pipeline, &GstEnginePipeline::VolumeChanged, this, &EngineBase::UpdateVolume);
   QObject::connect(&*pipeline, &GstEnginePipeline::MuteChanged, this, &EngineBase::UpdateMute);
-  QObject::connect(&*pipeline, &GstEnginePipeline::AboutToFinish, this, &EngineBase::EmitAboutToFinish);
+  QObject::connect(&*pipeline, &GstEnginePipeline::AboutToFinish, this, &GstEngine::PipelineAboutToFinish);
 
   return pipeline;
 
@@ -1120,7 +1141,8 @@ void GstEngine::PipelineFinished(const int pipeline_id) {
 
   qLog(Debug) << (current_pipeline_ ? 1 : 0) + old_pipelines_.count() << "pipelines are active";
 
-  if (!current_pipeline_ && old_pipelines_.isEmpty()) {
+  // A pipeline which is still fading out, like the previous track of a crossfade, is still playing, the application waits for this when it exits.
+  if (!current_pipeline_ && old_pipelines_.isEmpty() && fadeout_pipelines_.isEmpty()) {
     Q_EMIT Finished();
   }
 
@@ -1178,14 +1200,14 @@ void GstEngine::UpdateScope(const int chunk_length) {
 
   // Make sure we don't go beyond the end of the buffer
   if (scope_chunk_ == scope_chunks_ - 1) {
-    bytes = qMin(static_cast<EngineBase::Scope::size_type>(map.size - byte_offset), scope_.size() * sizeof(sample_type));
+    bytes = std::min(static_cast<EngineBase::Scope::size_type>(map.size - byte_offset), scope_.size() * sizeof(sample_type));
   }
   else {
-    bytes = qMin(static_cast<EngineBase::Scope::size_type>(chunk_size), scope_.size() * sizeof(sample_type));
+    bytes = std::min(static_cast<EngineBase::Scope::size_type>(chunk_size), scope_.size() * sizeof(sample_type));
   }
 
   // Never read past the remaining mapped bytes regardless of the chunk arithmetic above.
-  bytes = qMin(bytes, static_cast<size_t>(map.size - byte_offset));
+  bytes = std::min(bytes, static_cast<size_t>(map.size - byte_offset));
 
   scope_chunk_++;
 
@@ -1194,6 +1216,12 @@ void GstEngine::UpdateScope(const int chunk_length) {
   }
   else {
     memset(dest, 0, bytes);
+  }
+
+  // A short chunk, like the last chunk of a buffer, doesn't fill the scope, so the rest is cleared, otherwise it would keep the samples of the previous chunk.
+  const size_t scope_bytes = scope_.size() * sizeof(sample_type);
+  if (bytes < scope_bytes) {
+    memset(reinterpret_cast<unsigned char*>(dest) + bytes, 0, scope_bytes - bytes);
   }
 
   gst_buffer_unmap(latest_buffer_, &map);

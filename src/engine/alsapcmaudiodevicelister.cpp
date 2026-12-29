@@ -45,7 +45,7 @@ EngineDeviceList AlsaPCMAudioDeviceLister::ListDevices() {
     char *hint_io = snd_device_name_get_hint(*n, "IOID");
     char *hint_name = snd_device_name_get_hint(*n, "NAME");
     char *hint_desc = snd_device_name_get_hint(*n, "DESC");
-    if (hint_io && hint_name && hint_desc && strcmp(hint_io, "Output") == 0) {
+    if (hint_name && hint_desc && IsOutput(hint_io)) {
 
       const QString name = QString::fromUtf8(hint_name);
 
@@ -79,5 +79,12 @@ EngineDeviceList AlsaPCMAudioDeviceLister::ListDevices() {
   snd_device_name_free_hint(hints);
 
   return ret;
+
+}
+
+// Returns whether a PCM with the IOID hint can be used for playback, PCMs without the hint can be used for both playback and capture.
+bool AlsaPCMAudioDeviceLister::IsOutput(const char *hint_io) {
+
+  return !hint_io || strcmp(hint_io, "Output") == 0;
 
 }

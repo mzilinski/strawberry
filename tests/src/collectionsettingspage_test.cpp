@@ -26,11 +26,13 @@
 #include <QComboBox>
 #include <QSpinBox>
 #include <QString>
+#include <QStringList>
 
 #include "includes/shared_ptr.h"
 #include "core/settings.h"
 #include "core/database.h"
 #include "core/memorydatabase.h"
+#include "core/musicstorage.h"
 #include "collection/collectionmanager.h"
 #include "collection/collectionbackend.h"
 #include "collection/collectionmodel.h"
@@ -115,6 +117,52 @@ TEST_F(CollectionSettingsPageTest, LoadingLargeSizeInKBKeepsSize) {
   ASSERT_NE(nullptr, spinbox_disk_cache_size);
   EXPECT_EQ(2000000, spinbox_cache_size->value());
   EXPECT_EQ(3000000, spinbox_disk_cache_size->value());
+
+}
+
+// Regression test: the size of the pixmap cache could be set to 0, then the album covers in the collection were loaded over and over, and never shown.
+TEST_F(CollectionSettingsPageTest, CacheSizeHasMinimum) {
+
+  QSpinBox *spinbox_cache_size = SpinBox(u"spinbox_cache_size"_s);
+  QComboBox *combobox_cache_size = ComboBox(u"combobox_cache_size"_s);
+  ASSERT_NE(nullptr, spinbox_cache_size);
+  ASSERT_NE(nullptr, combobox_cache_size);
+
+  SaveCacheSizes(0, CacheSizeUnit::MB, 360, CacheSizeUnit::MB);
+  page_->Load();
+  EXPECT_EQ(10, spinbox_cache_size->value());
+
+  combobox_cache_size->setCurrentIndex(combobox_cache_size->findData(static_cast<int>(CacheSizeUnit::KB)));
+  EXPECT_EQ(10240, spinbox_cache_size->value());
+
+  SaveCacheSizes(0, CacheSizeUnit::KB, 360, CacheSizeUnit::MB);
+  page_->Load();
+  EXPECT_EQ(10240, spinbox_cache_size->value());
+
+}
+
+// Regression test: the row of a removed directory was removed before its storage, so the views which read the storage when the row was removed, like an open organize dialog, got the storage of another directory.
+TEST_F(CollectionSettingsPageTest, RemovedDirectoryRowMatchesStorage) {
+
+  backend_->AddDirectory(u"/tmp/a"_s);
+  backend_->AddDirectory(u"/tmp/b"_s);
+  ASSERT_EQ(2, directory_model_->rowCount());
+
+  QStringList storage_paths;
+  QObject::connect(&*directory_model_, &QAbstractItemModel::rowsRemoved, &*directory_model_, [this, &storage_paths]() {
+    for (int row = 0; row < directory_model_->rowCount(); ++row) {
+      const SharedPtr<MusicStorage> storage = directory_model_->index(row, 0).data(MusicStorage::Role_Storage).value<SharedPtr<MusicStorage>>();
+      storage_paths << (storage ? storage->LocalPath() : QString());
+    }
+  });
+
+  const CollectionDirectoryList directories = backend_->GetAllDirectories();
+  for (const CollectionDirectory &directory : directories) {
+    if (directory.path == u"/tmp/a"_s) backend_->RemoveDirectory(directory);
+  }
+
+  ASSERT_EQ(1, directory_model_->rowCount());
+  EXPECT_EQ(QStringList() << u"/tmp/b"_s, storage_paths);
 
 }
 

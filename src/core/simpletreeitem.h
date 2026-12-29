@@ -2,7 +2,7 @@
  * Strawberry Music Player
  * This file was part of Clementine.
  * Copyright 2010, David Sansome <me@davidsansome.com>
- * Copyright 2018-2021, Jonas Kvinge <jonas@jkvinge.net>
+ * Copyright 2018-2026, Jonas Kvinge <jonas@jkvinge.net>
  *
  * Strawberry is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -24,27 +24,27 @@
 
 #include "config.h"
 
+#include <utility>
+
+#include <QtGlobal>
 #include <QList>
 #include <QString>
-#include <QAbstractItemModel>
 
 #include "simpletreemodel.h"
 
 template<typename T>
 class SimpleTreeItem {
  public:
-  explicit SimpleTreeItem(SimpleTreeModel<T> *_model);  // For the root item
-  explicit SimpleTreeItem(const QString &_key, T *_parent = nullptr);
-  explicit SimpleTreeItem(T *_parent = nullptr);
+  explicit SimpleTreeItem(SimpleTreeModel<T> *_model);
+  explicit SimpleTreeItem(T *self, T *_parent = nullptr);
   virtual ~SimpleTreeItem();
 
   void InsertNotify(T *_parent);
-  void DeleteNotify(int child_row);
+  void DeleteNotify(const int child_row);
   void ClearNotify();
   void ChangedNotify();
 
-  void Delete(int child_row);
-  T *ChildByKey(const QString &key) const;
+  void Delete(const int child_row);
 
   QString DisplayText() const { return display_text; }
   QString SortText() const { return sort_text; }
@@ -57,77 +57,35 @@ class SimpleTreeItem {
 
   T *parent;
   QList<T*> children;
-  QAbstractItemModel *child_model;
 
   SimpleTreeModel<T> *model;
+
+ private:
+  Q_DISABLE_COPY_MOVE(SimpleTreeItem)
+
+  T *TakeChild(const int child_row);
+  void SetModel(SimpleTreeModel<T> *_model);
 };
 
 template<typename T>
 SimpleTreeItem<T>::SimpleTreeItem(SimpleTreeModel<T> *_model)
     : row(0),
       parent(nullptr),
-      child_model(nullptr),
       model(_model) {}
 
 template<typename T>
-SimpleTreeItem<T>::SimpleTreeItem(const QString &_container_key, T *_parent)
-    : container_key(_container_key),
+SimpleTreeItem<T>::SimpleTreeItem(T *self, T *_parent)
+    : row(0),
       parent(_parent),
-      child_model(nullptr),
       model(_parent ? _parent->model : nullptr) {
+
+  Q_ASSERT(static_cast<SimpleTreeItem<T>*>(self) == this);
+
   if (parent) {
-    row = parent->children.count();
-    parent->children << static_cast<T*>(this);
+    row = static_cast<int>(parent->children.count());
+    parent->children << self;
   }
-}
 
-template<typename T>
-SimpleTreeItem<T>::SimpleTreeItem(T *_parent)
-    : parent(_parent),
-      child_model(nullptr),
-      model(_parent ? _parent->model : nullptr) {
-  if (parent) {
-    row = parent->children.count();
-    parent->children << static_cast<T*>(this);
-  }
-}
-
-template<typename T>
-void SimpleTreeItem<T>::InsertNotify(T *_parent) {
-  parent = _parent;
-  model = parent->model;
-  row = parent->children.count();
-
-  model->BeginInsert(parent, row);
-  parent->children << static_cast<T*>(this);
-  model->EndInsert();
-}
-
-template<typename T>
-void SimpleTreeItem<T>::DeleteNotify(const int child_row) {
-  model->BeginDelete(static_cast<T*>(this), child_row);
-  delete children.takeAt(child_row);
-
-  // Adjust row numbers of those below it :(
-  for (int i = child_row; i < children.count(); ++i) children[i]->row--;
-  model->EndDelete();
-}
-
-template<typename T>
-void SimpleTreeItem<T>::ClearNotify() {
-  if (children.count()) {
-    model->BeginDelete(static_cast<T*>(this), 0, children.count() - 1);
-
-    qDeleteAll(children);
-    children.clear();
-
-    model->EndDelete();
-  }
-}
-
-template<typename T>
-void SimpleTreeItem<T>::ChangedNotify() {
-  model->EmitDataChanged(static_cast<T*>(this));
 }
 
 template<typename T>
@@ -136,19 +94,91 @@ SimpleTreeItem<T>::~SimpleTreeItem() {
 }
 
 template<typename T>
-void SimpleTreeItem<T>::Delete(int child_row) {
-  delete children.takeAt(child_row);
+T *SimpleTreeItem<T>::TakeChild(const int child_row) {
 
-  // Adjust row numbers of those below it :(
-  for (int i = child_row; i < children.count(); ++i) children[i]->row--;
+  T *child = children.takeAt(child_row);
+  for (int i = child_row; i < children.count(); ++i) {
+    children[i]->row--;
+  }
+
+  return child;
+
 }
 
 template<typename T>
-T *SimpleTreeItem<T>::ChildByKey(const QString &_key) const {
-  for (T *child : children) {
-    if (child->container_key == _key) return child;
+void SimpleTreeItem<T>::SetModel(SimpleTreeModel<T> *_model) {
+
+  model = _model;
+  for (T *child : std::as_const(children)) {
+    SimpleTreeItem<T> *child_item = child;
+    child_item->SetModel(_model);
   }
-  return nullptr;
+
+}
+
+template<typename T>
+void SimpleTreeItem<T>::InsertNotify(T *_parent) {
+
+  if (!_parent || _parent == parent) return;
+
+  for (const T *ancestor = _parent; ancestor; ancestor = ancestor->parent) {
+    if (ancestor == static_cast<T*>(this)) return;
+  }
+
+  if (parent) {
+    T *old_parent = parent;
+    SimpleTreeItem<T> *old_parent_item = old_parent;
+    if (row < 0 || row >= old_parent->children.count() || old_parent->children.at(row) != static_cast<T*>(this)) return;
+    if (old_parent->model) old_parent->model->BeginDelete(old_parent, row, row);
+    old_parent_item->TakeChild(row);
+    if (old_parent->model) old_parent->model->EndDelete();
+  }
+
+  parent = _parent;
+  SetModel(parent->model);
+  row = static_cast<int>(parent->children.count());
+
+  if (model) model->BeginInsert(parent, row, row);
+  parent->children << static_cast<T*>(this);
+  if (model) model->EndInsert();
+
+}
+
+template<typename T>
+void SimpleTreeItem<T>::DeleteNotify(const int child_row) {
+
+  if (child_row < 0 || child_row >= children.count()) return;
+
+  model->BeginDelete(static_cast<T*>(this), child_row, child_row);
+  delete TakeChild(child_row);
+  model->EndDelete();
+
+}
+
+template<typename T>
+void SimpleTreeItem<T>::ClearNotify() {
+
+  if (children.isEmpty()) return;
+
+  model->BeginDelete(static_cast<T*>(this), 0, static_cast<int>(children.count()) - 1);
+  qDeleteAll(children);
+  children.clear();
+  model->EndDelete();
+
+}
+
+template<typename T>
+void SimpleTreeItem<T>::ChangedNotify() {
+  model->EmitDataChanged(static_cast<T*>(this));
+}
+
+template<typename T>
+void SimpleTreeItem<T>::Delete(const int child_row) {
+
+  if (child_row < 0 || child_row >= children.count()) return;
+
+  delete TakeChild(child_row);
+
 }
 
 #endif  // SIMPLETREEITEM_H

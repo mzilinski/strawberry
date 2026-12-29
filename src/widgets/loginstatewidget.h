@@ -1,7 +1,7 @@
 /*
    This file was part of Clementine.
    Copyright 2010, David Sansome <me@davidsansome.com>
-   Copyright 2018-2021, Jonas Kvinge <jonas@jkvinge.net>
+   Copyright 2018-2026, Jonas Kvinge <jonas@jkvinge.net>
 
    Strawberry is free software: you can redistribute it and/or modify
    it under the terms of the GNU General Public License as published by
@@ -44,21 +44,15 @@ class LoginStateWidget : public QWidget {
     LoggedOut
   };
 
-  // Installs an event handler on the field so that pressing enter will emit
-  // LoginClicked() instead of doing the default action (closing the dialog).
   void AddCredentialField(QWidget *widget);
 
-  // This widget (usually a QGroupBox) will be hidden when SetLoggedIn(true) is called.
   void AddCredentialGroup(QWidget *widget);
 
-  // QObject
   bool eventFilter(QObject *object, QEvent *event) override;
 
  public Q_SLOTS:
-  // Changes the "You are logged in/out" label, shows/hides any QGroupBoxes added with AddCredentialGroup.
   void SetLoggedIn(const LoginStateWidget::State state, const QString &account_name = QString());
 
-  // Hides the "You are logged in/out" label completely.
   void HideLoggedInState();
 
   void SetAccountTypeText(const QString &text);

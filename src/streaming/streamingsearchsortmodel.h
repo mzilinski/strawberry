@@ -38,7 +38,6 @@ class StreamingSearchSortModel : public QSortFilterProxyModel {
  public:
   explicit StreamingSearchSortModel(QObject *parent = nullptr);
 
-  // Returns the results of the given indexes and the songs in them, in the order they are shown.
   StreamingSearchModel::ResultList GetChildResults(const QModelIndexList &proxy_indexes) const;
 
   QMimeData *mimeData(const QModelIndexList &proxy_indexes) const override;
@@ -47,7 +46,7 @@ class StreamingSearchSortModel : public QSortFilterProxyModel {
   bool lessThan(const QModelIndex &left, const QModelIndex &right) const override;
 
  private:
-  void GetChildResults(const QModelIndex &proxy_index, StreamingSearchModel::ResultList *results, QSet<QModelIndex> *visited) const;
+  void GetChildResults(const QModelIndex &proxy_index, StreamingSearchModel::ResultList &results, QSet<QModelIndex> &visited) const;
 };
 
 #endif  // STREAMINGSEARCHSORTMODEL_H

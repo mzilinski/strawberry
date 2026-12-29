@@ -32,6 +32,8 @@
 
 #include "core/iconloader.h"
 #include "core/settings.h"
+#include "core/treesortfilterproxymodel.h"
+#include "utilities/modelutils.h"
 #include "constants/radiobrowsersettings.h"
 #include "widgets/stretchheaderview.h"
 #include "radiobrowserservice.h"
@@ -48,11 +50,12 @@ RadioBrowserSearchView::RadioBrowserSearchView(QWidget *parent)
       ui_(new Ui_RadioBrowserSearchView),
       service_(nullptr),
       model_(new RadioBrowserSearchModel(this)),
-      sort_model_(new QSortFilterProxyModel(this)),
+      sort_model_(new TreeSortFilterProxyModel(this)),
       search_timer_(new QTimer(this)),
       context_menu_(nullptr),
       action_add_to_playlist_(nullptr),
       current_offset_(0),
+      requested_offset_(0),
       search_limit_(100),
       hide_broken_(true),
       has_more_(false),
@@ -163,6 +166,7 @@ void RadioBrowserSearchView::SearchTriggered() {
   search_timer_->stop();
 
   current_offset_ = 0;
+  requested_offset_ = 0;
   model_->Clear();
   DoSearch();
 
@@ -179,12 +183,13 @@ void RadioBrowserSearchView::DoSearch() {
   ui_->label_status->setText(tr("Searching..."));
   ui_->stacked->setCurrentWidget(ui_->page_results);
 
-  service_->Search(query, country, QString(), QString(), order, search_limit_, current_offset_, hide_broken_);
+  service_->Search(query, country, QString(), QString(), order, search_limit_, requested_offset_, hide_broken_);
 
 }
 
 void RadioBrowserSearchView::SearchFinished(const RadioChannelList &channels, const bool has_more) {
 
+  current_offset_ = requested_offset_;
   has_more_ = has_more;
   ui_->button_loadmore->setVisible(has_more);
 
@@ -237,7 +242,7 @@ void RadioBrowserSearchView::CountriesLoaded(const QList<QPair<QString, QString>
 
 void RadioBrowserSearchView::LoadMore() {
 
-  current_offset_ += search_limit_;
+  requested_offset_ = current_offset_ + search_limit_;
   DoSearch();
 
 }
@@ -277,7 +282,7 @@ void RadioBrowserSearchView::ItemDoubleClicked(const QModelIndex &index) {
 
 void RadioBrowserSearchView::AddSelectedToPlaylist() {
 
-  const QModelIndexList selected = ui_->results->selectionModel()->selectedRows(static_cast<int>(RadioBrowserSearchModel::Column::Name));
+  const QModelIndexList selected = Utilities::IndexesInTreeOrder(ui_->results->selectionModel()->selectedRows(static_cast<int>(RadioBrowserSearchModel::Column::Name)));
   if (selected.isEmpty()) return;
 
   RadioMimeData *mimedata = new RadioMimeData;

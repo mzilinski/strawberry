@@ -1,6 +1,6 @@
 /*
  * Strawberry Music Player
- * Copyright 2020-2024, Jonas Kvinge <jonas@jkvinge.net>
+ * Copyright 2020-2026, Jonas Kvinge <jonas@jkvinge.net>
  *
  * Strawberry is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -31,9 +31,8 @@ class PlaylistUndoCommandInsertItems : public PlaylistUndoCommandBase {
 
   void undo() override;
   void redo() override;
-  // When load is async, items have already been pushed, so we need to update them.
-  // Replaces the old items with the new (completely loaded) items, matched by the item itself, not the URL, which items such as the tracks of a CUE sheet share.
   void ReplaceItems(const QHash<const PlaylistItem*, PlaylistItemPtr> &replacements);
+  PlaylistItemPtrList items() const { return items_; }
 
  private:
   PlaylistItemPtrList items_;

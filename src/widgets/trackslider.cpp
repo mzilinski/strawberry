@@ -21,6 +21,8 @@
 
 #include "config.h"
 
+#include <algorithm>
+
 #include <QtGlobal>
 #include <QWidget>
 #include <QVariant>
@@ -70,8 +72,8 @@ TrackSlider::TrackSlider(QWidget *parent)
 #ifdef HAVE_WAVEFORM
       waveform_proxy_style_(nullptr),
 #endif
-#if defined(HAVE_MOODBAR) || defined(HAVE_WAVEFORM)
       seekbar_mode_(SeekbarMode::Normal),
+#if defined(HAVE_MOODBAR) || defined(HAVE_WAVEFORM)
       seekbar_menu_(new QMenu(this)),
       seekbar_mode_group_(new QActionGroup(seekbar_menu_)),
       normal_action_(seekbar_mode_group_->addAction(tr("Normal"))),
@@ -97,7 +99,6 @@ TrackSlider::TrackSlider(QWidget *parent)
   show_remaining_time_ = s.value(kShowRemainingTime).toBool();
   s.endGroup();
 
-  QObject::connect(ui_->slider, &TrackSliderSlider::sliderMoved, this, &TrackSlider::ValueChanged);
   QObject::connect(ui_->slider, &TrackSliderSlider::valueChanged, this, &TrackSlider::ValueMaybeChanged);
   QObject::connect(ui_->remaining, &ClickableLabel::Clicked, this, &TrackSlider::ToggleTimeDisplay);
   QObject::connect(ui_->slider, &TrackSliderSlider::SeekForward, this, &TrackSlider::SeekForward);
@@ -266,6 +267,8 @@ void TrackSlider::SetSeekbarMode(const SeekbarMode seekbar_mode) {
 
 }
 
+// Re-resolves the active seekbar mode from the proxy styles' (already refreshed) show state.
+// Call after the moodbar/waveform proxy styles reload their settings so a change made from either Preferences page — not just the context menu — keeps the two visualizations mutually exclusive and the active QStyle / seekbar_mode_ consistent.
 void TrackSlider::ReloadSettings() {
 
   // The seekbar mode is changed through the right-click menu (which persists it live), so re-applying the persisted value here keeps the slider consistent after a settings change elsewhere.
@@ -355,7 +358,7 @@ QSize TrackSlider::sizeHint() const {
   width += ui_->elapsed->sizeHint().width();
   width += ui_->remaining->sizeHint().width();
 
-  int height = qMax(ui_->slider->sizeHint().height(), ui_->elapsed->sizeHint().height());
+  int height = std::max(ui_->slider->sizeHint().height(), ui_->elapsed->sizeHint().height());
 
   return QSize(width, height);
 

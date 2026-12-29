@@ -21,12 +21,20 @@
 #include <fileapi.h>
 
 #include <utility>
+#include <chrono>
 
+#include <QDeadlineTimer>
 #include <QMutexLocker>
 #include <QList>
 #include <QString>
 
 #include "filesystemwatcherwinthread.h"
+
+using namespace std::chrono_literals;
+
+namespace {
+constexpr auto kCloseHandlesTimeout = 5s;
+}  // namespace
 
 FileSystemWatcherWinThread::FileSystemWatcherWinThread() : msg_(0) {
 
@@ -49,6 +57,7 @@ FileSystemWatcherWinThread::~FileSystemWatcherWinThread() {
 
 }
 
+// Called with the mutex of the owning FileSystemWatcherWin locked, from its thread, or from the thread of a device notification.
 bool FileSystemWatcherWinThread::AddPath(const QString &path, HANDLE handle) {
 
   QMutexLocker locker(&mutex_);
@@ -96,6 +105,23 @@ bool FileSystemWatcherWinThread::IsEmpty() {
 
   QMutexLocker locker(&mutex_);
   return handles_.count() <= 1;  // Only the wakeup event remains.
+
+}
+
+// Waits until the worker has closed the handles of the removed paths.
+void FileSystemWatcherWinThread::WaitForClosedHandles() {
+
+  QMutexLocker locker(&mutex_);
+
+  const QDeadlineTimer deadline(kCloseHandlesTimeout);
+  while (!pending_close_.isEmpty() && isRunning()) {
+    if (!handles_closed_.wait(&mutex_, deadline)) break;
+  }
+
+  // A thread that has stopped isn't waiting on the handles anymore.
+  if (!isRunning()) {
+    ClosePending();
+  }
 
 }
 
@@ -164,10 +190,11 @@ void FileSystemWatcherWinThread::run() {
 
 void FileSystemWatcherWinThread::ClosePending() {
 
-  // Caller must hold mutex_. Only called from run() after the wait has returned, so the worker is guaranteed not to be waiting on any of these handles.
+  // Caller must hold mutex_. Only called from run() after the wait has returned, or when the thread has stopped, so the worker is guaranteed not to be waiting on any of these handles.
   for (HANDLE handle : std::as_const(pending_close_)) {
     FindCloseChangeNotification(handle);
   }
   pending_close_.clear();
+  handles_closed_.wakeAll();
 
 }

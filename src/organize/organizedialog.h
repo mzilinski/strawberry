@@ -61,7 +61,7 @@ class OrganizeDialog : public QDialog {
 
  public:
   explicit OrganizeDialog(const SharedPtr<TaskManager> task_manager,
-                          const SharedPtr<TagReaderClient> tagreader_client,
+                          const SharedPtr<TaggerClient> tagger_client,
                           const SharedPtr<CollectionBackend> collection_backend = nullptr,
                           QWidget *parentwindow = nullptr,
                           QWidget *parent = nullptr);
@@ -70,21 +70,17 @@ class OrganizeDialog : public QDialog {
 
   void SetDestinationModel(QAbstractItemModel *model, const bool devices = false);
 
-  // Empty directories left by moving songs are only removed inside the collection directories, the source roots, and the destination.
-  // The collection directories are used for every source, so songs moved from the collection to a device are also cleaned up.
   void SetCollectionDirectoryModel(CollectionDirectoryModel *collection_directory_model);
-  // The device directories of the songs, when they are not in the collection.
   void SetSourceRoots(const QStringList &source_roots);
 
-  // These functions return true if any songs were actually added to the dialog.
-  // SetSongs returns immediately, SetUrls and SetFilenames load the songs in the background.
   bool SetSongs(const SongList &songs);
   bool SetUrls(const QList<QUrl> &urls);
   bool SetFilenames(const QStringList &filenames);
 
+  void ShowNoSongsWarning();
+
   void SetCopy(const bool copy);
 
-  // root is the destination directory, to keep the current files of the songs in it from being overwritten by other songs.
   static Organize::NewSongInfoList ComputeNewSongsFilenames(const SongList &songs, const OrganizeFormat &format, const QString &extension = QString(), const QString &root = QString());
 
   void SetPlaylist(const QString &playlist);
@@ -125,16 +121,13 @@ class OrganizeDialog : public QDialog {
   Ui_OrganizeDialog *ui_;
 
   const SharedPtr<TaskManager> task_manager_;
-  const SharedPtr<TagReaderClient> tagreader_client_;
+  const SharedPtr<TaggerClient> tagger_client_;
   const SharedPtr<CollectionBackend> collection_backend_;
 
   OrganizeFormat format_;
 
-  // Loading the songs in the background, they're stopped and waited for when this is deleted, since they use this.
-  // The finished ones are removed, so the songs they loaded are not kept.
   QList<QFuture<SongList>> songs_futures_;
   std::atomic<bool> stop_loading_songs_;
-  // Changed when songs are set, so the songs loaded for files set before are not used.
   quint64 songs_generation_;
   bool loading_songs_;
   SongList songs_;

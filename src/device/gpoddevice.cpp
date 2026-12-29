@@ -65,12 +65,12 @@ GPodDevice::GPodDevice(const QUrl &url,
                        DeviceManager *device_manager,
                        const SharedPtr<TaskManager> task_manager,
                        const SharedPtr<Database> database,
-                       const SharedPtr<TagReaderClient> tagreader_client,
+                       const SharedPtr<TaggerClient> tagger_client,
                        const SharedPtr<AlbumCoverLoader> albumcover_loader,
                        const int database_id,
                        const bool first_time,
                        QObject *parent)
-    : ConnectedDevice(url, lister, unique_id, device_manager, task_manager, database, tagreader_client, albumcover_loader, database_id, first_time, parent),
+    : ConnectedDevice(url, lister, unique_id, device_manager, task_manager, database, tagger_client, albumcover_loader, database_id, first_time, parent),
       task_manager_(task_manager),
       loader_(nullptr),
       loader_thread_(nullptr),
@@ -171,6 +171,7 @@ void GPodDevice::LoaderError(const QString &message) {
   Q_EMIT Error(message);
 }
 
+// Called with db_mutex_ locked, which is released while waiting.
 void GPodDevice::WaitForDatabase() {
 
   db_wait_cond_.wait(&db_mutex_);
@@ -193,13 +194,11 @@ bool GPodDevice::Start() {
 
 }
 
-bool GPodDevice::StartCopy(QList<Song::FileType> *supported_filetypes) {
+bool GPodDevice::StartCopy(QList<Song::FileType> &supported_filetypes) {
 
   if (!Start()) return false;
 
-  if (supported_filetypes) GetSupportedFiletypes(supported_filetypes);
-
-  return true;
+  return GetSupportedFiletypes(supported_filetypes);
 
 }
 
@@ -464,9 +463,9 @@ bool GPodDevice::FinishDelete(bool success, QString &error_text) {
 
 }
 
-bool GPodDevice::GetSupportedFiletypes(QList<Song::FileType> *ret) {
-  *ret << Song::FileType::MP4;
-  *ret << Song::FileType::MPEG;
-  *ret << Song::FileType::ALAC;
+bool GPodDevice::GetSupportedFiletypes(QList<Song::FileType> &filetypes) {
+  filetypes << Song::FileType::MP4;
+  filetypes << Song::FileType::MPEG;
+  filetypes << Song::FileType::ALAC;
   return true;
 }

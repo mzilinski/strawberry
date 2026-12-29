@@ -32,6 +32,8 @@
 
 class ScrobblerSettingsService;
 class JellyfinService;
+class StreamingService;
+class StreamingServices;
 class Player;
 class PlaylistManager;
 
@@ -39,7 +41,7 @@ class JellyfinScrobbler : public ScrobblerService {
   Q_OBJECT
 
  public:
-  explicit JellyfinScrobbler(const SharedPtr<ScrobblerSettingsService> settings, const SharedPtr<NetworkAccessManager> network, const SharedPtr<JellyfinService> service, const SharedPtr<Player> player, const SharedPtr<PlaylistManager> playlist_manager, QObject *parent = nullptr);
+  explicit JellyfinScrobbler(const SharedPtr<ScrobblerSettingsService> settings, const SharedPtr<NetworkAccessManager> network, const SharedPtr<StreamingServices> streaming_services, const SharedPtr<Player> player, const SharedPtr<PlaylistManager> playlist_manager, QObject *parent = nullptr);
 
   void ReloadSettings() override;
 
@@ -72,8 +74,11 @@ class JellyfinScrobbler : public ScrobblerService {
   void CurrentSongChanged(const Song &song);
   void PlayerStopped();
   void PlaybackReportsCleared();
+  void ServiceAdded(const SharedPtr<StreamingService> service);
+  void ServiceRemoved(const SharedPtr<StreamingService> service);
 
  private:
+  void ConnectService(JellyfinService *jellyfin_service);
   bool IsPlayingSong() const;
   bool EngineHasSong() const;
   bool CheckPlaying();
@@ -87,16 +92,16 @@ class JellyfinScrobbler : public ScrobblerService {
   void SendPlaybackProgress();
   void ReportStopped();
 
-  const SharedPtr<JellyfinService> service_;
+  const SharedPtr<StreamingServices> streaming_services_;
   const SharedPtr<Player> player_;
   bool enabled_;
   Song song_playing_;
-  QString current_song_id_;  // The Jellyfin song that is current in the playlist, empty for other songs.
-  bool new_play_;  // The current song started while reporting was active, UpdateNowPlaying() makes its playback start pending.
-  bool start_pending_;  // Playback start of song_playing_ is reported when the engine plays it.
-  bool playback_reported_;  // Playback start of song_playing_ was reported, and stop was not reported yet.
+  QString current_song_id_;
+  bool new_play_;
+  bool start_pending_;
+  bool playback_reported_;
   bool paused_;
-  qint64 position_nanosec_;  // Playback position of the playing track when position_timer_ was started.
+  qint64 position_nanosec_;
   QElapsedTimer position_timer_;
   QTimer timer_playback_progress_;
   QTimer timer_resync_position_;

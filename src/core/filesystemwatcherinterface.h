@@ -36,9 +36,10 @@ class FileSystemWatcherInterface : public QObject {
   virtual void RemovePath(const QString &path) = 0;
   virtual void Clear() = 0;
 
+  virtual void RenewPaths(const QStringList &paths);
+
  Q_SIGNALS:
   void PathChanged(const QString &path);
-  // Emitted when changes were lost, because there were too many at once, the watched paths need to be scanned to find them.
   void Overflow();
 };
 

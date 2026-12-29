@@ -58,9 +58,7 @@ class PlaylistManagerInterface : public QObject {
   virtual Playlist *current() const = 0;
   virtual Playlist *active() const = 0;
 
-  // Returns the collection of playlists managed by this PlaylistManager.
   virtual QList<Playlist*> GetAllPlaylists() const = 0;
-  // Removes all deleted songs from all playlists.
   virtual void RemoveDeletedSongs() = 0;
 
   virtual QItemSelection selection(const int id) const = 0;
@@ -78,7 +76,7 @@ class PlaylistManagerInterface : public QObject {
   virtual void PlaySmartPlaylist(PlaylistGeneratorPtr generator, const bool as_new, const bool clear) = 0;
 
  public Q_SLOTS:
-  virtual void New(const QString &name, const SongList &songs = SongList(), const QString &special_type = QString()) = 0;
+  virtual bool New(const QString &name, const SongList &songs = SongList(), const QString &special_type = QString()) = 0;
   virtual void Load(const QString &filename) = 0;
   virtual void Save(const int id, const QString &playlist_name, const QString &filename, const PlaylistSettings::PathType path_type) = 0;
   virtual void Rename(const int id, const QString &new_name) = 0;
@@ -95,7 +93,6 @@ class PlaylistManagerInterface : public QObject {
 
   virtual void SelectionChanged(const QItemSelection &selection) = 0;
 
-  // Convenience slots that defer to either current() or active()
   virtual void ClearCurrent() = 0;
   virtual void ShuffleCurrent() = 0;
   virtual void RemoveDuplicatesCurrent() = 0;
@@ -104,9 +101,7 @@ class PlaylistManagerInterface : public QObject {
   virtual void SetActivePaused() = 0;
   virtual void SetActiveStopped() = 0;
 
-  // Rate current song using 0.0 - 1.0 scale.
   virtual void RateCurrentSong(const float rating) = 0;
-  // Rate current song using 0 - 5 scale.
   virtual void RateCurrentSong2(const int rating) = 0;
 
  Q_SIGNALS:
@@ -118,20 +113,19 @@ class PlaylistManagerInterface : public QObject {
   void PlaylistClosed(const int id);
   void PlaylistRenamed(const int id, const QString &new_name);
   void PlaylistFavorited(const int id, const bool favorite);
-  void CurrentChanged(Playlist *new_playlist, const int scroll_position = 0);
+  void CurrentChanged(Playlist *new_playlist, const int scroll_position = -1);
   void ActiveChanged(Playlist *new_playlist);
   void QueueChanged(Playlist *playlist);
 
   void Error(const QString &message);
   void SummaryTextChanged(const QString &summary);
 
-  // Forwarded from individual playlists
   void CurrentSongChanged(const Song &song);
   void CurrentSongMetadataChanged(const Song &song);
+  void CurrentItemReplaced(PlaylistItemPtr old_item, PlaylistItemPtr new_item);
 
-  // Signals that one of manager's playlists has changed (new items, new ordering etc.) - the argument shows which.
   void PlaylistChanged(Playlist *playlist);
-  void EditingFinished(const int playlist_id, const QModelIndex idx);
+  void EditingFinished(const int playlist_id, const QModelIndex idx, const QVariant &value);
   void PlayRequested(const QModelIndex idx, const Playlist::AutoScroll autoscroll);
 
   void PlaylistItemsAdded(const int playlist_id, const QList<QUuid> &track_ids, const QUuid after_track_id);

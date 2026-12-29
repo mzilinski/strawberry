@@ -44,7 +44,7 @@
 #include "core/song.h"
 #include "utilities/mimeutils.h"
 #include "utilities/imageutils.h"
-#include "tagreader/tagreaderclient.h"
+#include "tagger/taggerclient.h"
 #include "albumcoverloader.h"
 #include "albumcoverloaderoptions.h"
 #include "albumcoverloaderresult.h"
@@ -57,9 +57,9 @@ namespace {
 constexpr int kMaxRedirects = 3;
 }
 
-AlbumCoverLoader::AlbumCoverLoader(const SharedPtr<TagReaderClient> tagreader_client, QObject *parent)
+AlbumCoverLoader::AlbumCoverLoader(const SharedPtr<TaggerClient> tagger_client, QObject *parent)
     : QObject(parent),
-      tagreader_client_(tagreader_client),
+      tagger_client_(tagger_client),
       network_(new NetworkAccessManager(this)),
       timer_process_tasks_(new QTimer(this)),
       stop_requested_(false),
@@ -76,6 +76,7 @@ AlbumCoverLoader::AlbumCoverLoader(const SharedPtr<TagReaderClient> tagreader_cl
 
 }
 
+// Stops loading covers, tasks not finished yet are not finished, and new tasks are not processed.
 void AlbumCoverLoader::ExitAsync() {
 
   stop_requested_ = true;
@@ -101,6 +102,7 @@ void AlbumCoverLoader::Exit() {
 
 }
 
+// Cancels the tasks, also the remote covers being loaded for them, the cancelled tasks are not finished.
 void AlbumCoverLoader::CancelTask(const quint64 id) {
 
   CancelTasks(QSet<quint64>() << id);
@@ -127,6 +129,7 @@ void AlbumCoverLoader::CancelTasks(const QSet<quint64> &ids) {
 
 }
 
+// Aborts the remote covers being loaded for the tasks.
 void AlbumCoverLoader::AbortRemoteImages(const QSet<quint64> &ids) {
 
   QList<QNetworkReply*> replies;
@@ -281,7 +284,7 @@ void AlbumCoverLoader::FinishTask(TaskPtr task, const AlbumCoverLoaderResult::Ty
       task->album_cover.mime_type = Utilities::MimeTypeFromData(task->album_cover.image_data);
     }
     if (task->scaled_image()) {
-      image_scaled = ImageUtils::ScaleImage(task->album_cover.image, task->options.desired_scaled_size, task->options.device_pixel_ratio, task->pad_scaled_image());
+      image_scaled = ImageUtils::ScaleImage(task->album_cover.image, task->options.desired_scaled_size, task->options.device_pixel_ratio, task->pad_scaled_image() ? ImageUtils::Padding::Pad : ImageUtils::Padding::None);
     }
     if (!task->raw_image_data() && !task->album_cover.image_data.isNull()) {
       task->album_cover.image_data = QByteArray();
@@ -365,7 +368,7 @@ AlbumCoverLoader::LoadImageResult AlbumCoverLoader::LoadImage(TaskPtr task, cons
 AlbumCoverLoader::LoadImageResult AlbumCoverLoader::LoadEmbeddedImage(TaskPtr task) {
 
   if (task->art_embedded && task->song_url.isValid() && task->song_url.isLocalFile()) {
-    const TagReaderResult result = tagreader_client_->LoadCoverDataBlocking(task->song_url.toLocalFile(), task->album_cover.image_data);
+    const TaggerResult result = tagger_client_->LoadCoverDataBlocking(task->song_url.toLocalFile(), task->album_cover.image_data);
     if (result.success() && !task->album_cover.image_data.isEmpty() && task->album_cover.image.loadFromData(task->album_cover.image_data)) {
       return LoadImageResult(AlbumCoverLoaderResult::Type::Embedded, LoadImageResult::Status::Success);
     }

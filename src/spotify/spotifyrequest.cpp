@@ -19,6 +19,7 @@
 
 #include "config.h"
 
+#include <algorithm>
 #include <utility>
 
 #include <QByteArray>
@@ -39,6 +40,7 @@
 #include "includes/shared_ptr.h"
 #include "constants/timeconstants.h"
 #include "utilities/imageutils.h"
+#include "utilities/mimeutils.h"
 #include "utilities/coverutils.h"
 #include "core/logging.h"
 #include "core/networkaccessmanager.h"
@@ -56,6 +58,8 @@ constexpr int kMaxConcurrentSongsRequests = 1;
 constexpr int kMaxConcurrentArtistAlbumsRequests = 1;
 constexpr int kMaxConcurrentAlbumSongsRequests = 1;
 constexpr int kMaxConcurrentAlbumCoverRequests = 10;
+// The Spotify API returns an error for a search with a higher limit.
+constexpr int kMaxSearchPageSize = 50;
 constexpr int kFlushRequestsDelay = 200;
 }  // namespace
 
@@ -367,9 +371,24 @@ void SpotifyRequest::ArtistsSearch() {
 
 }
 
+// Returns the limit for the page of the search at the offset, 0 for no limit, or -1 when the search limit is reached.
+int SpotifyRequest::SearchRequestLimit(const int search_limit, const int offset) {
+
+  if (search_limit <= 0) return 0;
+  if (offset >= search_limit) return -1;
+
+  // A higher search limit is requested in more pages.
+  return std::min(search_limit - offset, kMaxSearchPageSize);
+
+}
+
 void SpotifyRequest::AddArtistsSearchRequest(const int offset) {
 
-  AddArtistsRequest(offset, service_->artistssearchlimit());
+  // The next pages are only requested for the rest of the search limit, the service can return less than requested in a page.
+  const int limit = SearchRequestLimit(service_->artistssearchlimit(), offset);
+  if (limit < 0) return;
+
+  AddArtistsRequest(offset, limit);
 
 }
 
@@ -383,7 +402,10 @@ void SpotifyRequest::AlbumsSearch() {
 
 void SpotifyRequest::AddAlbumsSearchRequest(const int offset) {
 
-  AddAlbumsRequest(offset, service_->albumssearchlimit());
+  const int limit = SearchRequestLimit(service_->albumssearchlimit(), offset);
+  if (limit < 0) return;
+
+  AddAlbumsRequest(offset, limit);
 
 }
 
@@ -397,7 +419,10 @@ void SpotifyRequest::SongsSearch() {
 
 void SpotifyRequest::AddSongsSearchRequest(const int offset) {
 
-  AddSongsRequest(offset, service_->songssearchlimit());
+  const int limit = SearchRequestLimit(service_->songssearchlimit(), offset);
+  if (limit < 0) return;
+
+  AddSongsRequest(offset, limit);
 
 }
 
@@ -534,6 +559,7 @@ void SpotifyRequest::ArtistsReplyReceived(QNetworkReply *reply, const int limit_
 
 }
 
+// Returns the cursor for the next page of followed artists, which are paged with a cursor instead of an offset, or an empty string when it's the last page.
 QString SpotifyRequest::NextArtistsCursor(const QJsonObject &object_artists) {
 
   // The next URL is null on the last page.
@@ -558,7 +584,8 @@ void SpotifyRequest::ArtistsFinishCheck(const int limit, const int offset, const
       AddArtistsRequest(0, limit, after_next);
     }
   }
-  else if (artists_received > 0 && (limit == 0 || limit > artists_received) && artists_received_ < artists_total_) {
+  // The next page of a search is also requested when the page is full, the pages are only requested for the search limit, see SearchRequestLimit().
+  else if (artists_received > 0 && (limit == 0 || limit > artists_received || type_ == Type::SearchArtists) && artists_received_ < artists_total_) {
     int offset_next = offset + artists_received;
     if (offset_next > 0 && offset_next < artists_total_) {
       if (type_ == Type::SearchArtists) AddArtistsSearchRequest(offset_next);
@@ -860,7 +887,7 @@ void SpotifyRequest::AlbumsFinishCheck(const Artist &artist, const int limit, co
 
   if (finished_) return;
 
-  if (albums_received > 0 && (limit == 0 || limit > albums_received)) {
+  if (albums_received > 0 && (limit == 0 || limit > albums_received || type_ == Type::SearchAlbums)) {
     int offset_next = offset + albums_received;
     if (offset_next > 0 && offset_next < albums_total) {
       switch (type_) {
@@ -1072,7 +1099,7 @@ void SpotifyRequest::SongsFinishCheck(const Artist &artist, const Album &album, 
 
   if (finished_) return;
 
-  if (songs_received > 0 && (limit == 0 || limit > songs_received)) {
+  if (songs_received > 0 && (limit == 0 || limit > songs_received || type_ == Type::SearchSongs)) {
     int offset_next = offset + songs_received;
     if (offset_next > 0 && offset_next < songs_total) {
       switch (type_) {
@@ -1276,7 +1303,7 @@ void SpotifyRequest::AddAlbumCoverRequest(const Song &song) {
   AlbumCoverRequest request;
   request.album_id = song.album_id();
   request.url = song.art_automatic();
-  request.filename = CoverUtils::CoverFilePath(CoverOptions(), song.source(), song.effective_albumartist(), song.effective_album(), song.album_id(), QString(), request.url);
+  request.filename = CoverUtils::CoverFilePath(CoverOptions(), song.source(), song.effective_albumartist(), song.effective_album(), song.disc(), song.album_id(), QString(), request.url);
   if (request.filename.isEmpty()) return;
 
   album_covers_requests_sent_.insert(song.album_id(), song.song_id());
@@ -1341,11 +1368,8 @@ void SpotifyRequest::AlbumCoverReceived(QNetworkReply *reply, const QString &alb
     return;
   }
 
-  QString mimetype = reply->header(QNetworkRequest::ContentTypeHeader).toString();
-  if (mimetype.contains(u';')) {
-    mimetype = mimetype.left(mimetype.indexOf(u';'));
-  }
-  if (!ImageUtils::SupportedImageMimeTypes().contains(mimetype, Qt::CaseInsensitive) && !ImageUtils::SupportedImageFormats().contains(mimetype, Qt::CaseInsensitive)) {
+  const QString mimetype = Utilities::MimeTypeFromContentType(reply->header(QNetworkRequest::ContentTypeHeader).toString());
+  if (!ImageUtils::IsSupportedImageType(mimetype)) {
     Warn(QStringLiteral("Unsupported mimetype for image reader %1 for %2").arg(mimetype, url.toString()));
     if (album_covers_requests_sent_.contains(album_id)) album_covers_requests_sent_.remove(album_id);
     return;

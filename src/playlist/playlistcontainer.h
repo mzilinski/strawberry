@@ -25,6 +25,7 @@
 #include "config.h"
 
 #include <QObject>
+#include <QPointer>
 #include <QWidget>
 #include <QString>
 #include <QIcon>
@@ -82,7 +83,6 @@ class PlaylistContainer : public QWidget {
   void LastTabCloseRequested();
 
  protected:
-  // QWidget
   void resizeEvent(QResizeEvent *e) override;
 
  private Q_SLOTS:
@@ -122,6 +122,7 @@ class PlaylistContainer : public QWidget {
 
  private:
   void UpdateActiveIcon(const QIcon &icon);
+  void ClearFilters();
   void RepositionNoMatchesLabel(bool force = false);
 
  private:
@@ -130,7 +131,7 @@ class PlaylistContainer : public QWidget {
   SharedPtr<PlaylistManager> manager_;
   QAction *undo_;
   QAction *redo_;
-  Playlist *playlist_;
+  QPointer<Playlist> playlist_;
 
   bool starting_up_;
 

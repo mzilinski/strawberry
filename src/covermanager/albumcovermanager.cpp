@@ -36,6 +36,7 @@
 #include <QFileInfo>
 #include <QFile>
 #include <QSet>
+#include <QMap>
 #include <QVariant>
 #include <QString>
 #include <QStringList>
@@ -79,8 +80,9 @@
 #include "utilities/mimeutils.h"
 #include "utilities/screenutils.h"
 #include "widgets/searchfield.h"
-#include "tagreader/tagreaderclient.h"
+#include "tagger/taggerclient.h"
 #include "collection/collectionbackend.h"
+#include "collection/collectionmodel.h"
 #include "collection/collectionquery.h"
 #include "albumcovermanager.h"
 #include "albumcoversearcher.h"
@@ -111,7 +113,7 @@ constexpr int kThumbnailSize = 120;
 
 AlbumCoverManager::AlbumCoverManager(const SharedPtr<NetworkAccessManager> network,
                                      const SharedPtr<CollectionBackend> collection_backend,
-                                     const SharedPtr<TagReaderClient> tagreader_client,
+                                     const SharedPtr<TaggerClient> tagger_client,
                                      const SharedPtr<AlbumCoverLoader> albumcover_loader,
                                      const SharedPtr<CurrentAlbumCoverLoader> current_albumcover_loader,
                                      const SharedPtr<CoverProviders> cover_providers,
@@ -122,7 +124,7 @@ AlbumCoverManager::AlbumCoverManager(const SharedPtr<NetworkAccessManager> netwo
       mainwindow_(mainwindow),
       network_(network),
       collection_backend_(collection_backend),
-      tagreader_client_(tagreader_client),
+      tagger_client_(tagger_client),
       albumcover_loader_(albumcover_loader),
       cover_providers_(cover_providers),
       album_cover_choice_controller_(new AlbumCoverChoiceController(this)),
@@ -133,7 +135,7 @@ AlbumCoverManager::AlbumCoverManager(const SharedPtr<NetworkAccessManager> netwo
       cover_fetcher_(new AlbumCoverFetcher(cover_providers, network, this)),
       cover_searcher_(nullptr),
       cover_export_(nullptr),
-      cover_exporter_(new AlbumCoverExporter(tagreader_client_, this)),
+      cover_exporter_(new AlbumCoverExporter(tagger_client_, this)),
       artist_icon_(IconLoader::Load(u"folder-sound"_s)),
       all_artists_icon_(IconLoader::Load(u"library-music"_s)),
       image_nocover_thumbnail_(ImageUtils::GenerateNoCoverImage(QSize(120, 120), devicePixelRatio())),
@@ -142,6 +144,7 @@ AlbumCoverManager::AlbumCoverManager(const SharedPtr<NetworkAccessManager> netwo
       progress_bar_(new QProgressBar(this)),
       abort_progress_(new QPushButton(this)),
       jobs_(0),
+      exiting_(false),
       next_cover_save_id_(0),
       all_artists_(nullptr) {
 
@@ -160,7 +163,7 @@ AlbumCoverManager::AlbumCoverManager(const SharedPtr<NetworkAccessManager> netwo
   ui_->action_add_to_playlist->setIcon(IconLoader::Load(u"media-playback-start"_s));
   ui_->action_load->setIcon(IconLoader::Load(u"media-playback-start"_s));
 
-  album_cover_choice_controller_->Init(network, tagreader_client, collection_backend, albumcover_loader, current_albumcover_loader, cover_providers, streaming_services);
+  album_cover_choice_controller_->Init(network, tagger_client, collection_backend, albumcover_loader, current_albumcover_loader, cover_providers, streaming_services);
 
   cover_searcher_ = new AlbumCoverSearcher(icon_nocover_item_, albumcover_loader_, this);
   cover_export_ = new AlbumCoverExport(this);
@@ -283,7 +286,7 @@ void AlbumCoverManager::showEvent(QShowEvent *e) {
 
 void AlbumCoverManager::closeEvent(QCloseEvent *e) {
 
-  if (!cover_fetching_tasks_.isEmpty()) {
+  if (!exiting_ && !cover_fetching_tasks_.isEmpty()) {
     ScopedPtr<QMessageBox> message_box(new QMessageBox(QMessageBox::Question, tr("Really cancel?"), tr("Closing this window will stop searching for album covers."), QMessageBox::Abort, this));
     message_box->addButton(tr("Don't stop!"), QMessageBox::AcceptRole);
 
@@ -298,10 +301,23 @@ void AlbumCoverManager::closeEvent(QCloseEvent *e) {
   // Cancel any outstanding requests
   CancelRequests();
 
+  // The window is also closed when quitting, while a dialog for the albums of the context menu can still be answered, then nothing is done with the albums.
+  context_menu_items_.clear();
   ui_->artists->clear();
   ui_->albums->clear();
 
   QMainWindow::closeEvent(e);
+
+}
+
+// Stops fetching covers and closes the window without asking, the application is exiting.
+void AlbumCoverManager::Exit() {
+
+  exiting_ = true;
+  AbortRequests();
+  if (isVisible()) {
+    close();
+  }
 
 }
 
@@ -322,7 +338,7 @@ void AlbumCoverManager::LoadGeometry() {
   s.endGroup();
 
   // Center the window on the same screen as the mainwindow.
-  Utilities::CenterWidgetOnScreen(Utilities::GetScreen(mainwindow_), this);
+  Utilities::CenterWidgetOnScreen(mainwindow_->screen(), this);
 
 }
 
@@ -351,6 +367,7 @@ void AlbumCoverManager::CancelRequests() {
 
 }
 
+// Aborts fetching and exporting covers, the thumbnails are still loaded, since whether the albums have covers is only known when they are loaded.
 void AlbumCoverManager::AbortRequests() {
 
   cover_exporter_->Cancel();
@@ -425,18 +442,20 @@ void AlbumCoverManager::ArtistChanged(QListWidgetItem *current) {
     // Don't show songs without an album, obviously
     if (album_info.album.isEmpty()) continue;
 
+    const QString album_name = CollectionModel::PrettyAlbumDisc(album_info.album, album_info.disc);
     QString display_text;
 
     if (current->type() == Specific_Artist) {
-      display_text = album_info.album;
+      display_text = album_name;
     }
     else {
-      display_text = album_info.album_artist + " - "_L1 + album_info.album;
+      display_text = album_info.album_artist + " - "_L1 + album_name;
     }
 
     AlbumItem *album_item = new AlbumItem(icon_nocover_item_, display_text, ui_->albums);
     album_item->setData(Role_AlbumArtist, album_info.album_artist);
     album_item->setData(Role_Album, album_info.album);
+    album_item->setData(Role_Disc, album_info.disc);
     album_item->setData(Role_Filetype, QVariant::fromValue(album_info.filetype));
     album_item->setData(Role_CuePath, album_info.cue_path);
     album_item->setData(Qt::TextAlignmentRole, QVariant(Qt::AlignTop | Qt::AlignHCenter));
@@ -444,10 +463,10 @@ void AlbumCoverManager::ArtistChanged(QListWidgetItem *current) {
     album_item->urls = album_info.urls;
 
     if (album_info.album_artist.isEmpty()) {
-      album_item->setToolTip(album_info.album);
+      album_item->setToolTip(album_name);
     }
     else {
-      album_item->setToolTip(album_info.album_artist + " - "_L1 + album_info.album);
+      album_item->setToolTip(album_info.album_artist + " - "_L1 + album_name);
     }
 
     album_item->setData(Role_ArtEmbedded, album_info.art_embedded);
@@ -501,6 +520,7 @@ void AlbumCoverManager::LoadAlbumCoverAsync(AlbumItem *album_item) {
 
 }
 
+// Cancels loading the thumbnail of the album, a thumbnail which was loaded before the cover was changed would show the old cover.
 void AlbumCoverManager::CancelAlbumCoverLoading(AlbumItem *album_item) {
 
   cover_loading_pending_.removeAll(album_item);
@@ -717,10 +737,12 @@ bool AlbumCoverManager::eventFilter(QObject *obj, QEvent *e) {
 
 }
 
+// Returns the selected element in form of a Song ready to be used by AlbumCoverChoiceController or invalid song if there's nothing or multiple elements selected.
 Song AlbumCoverManager::GetSingleSelectionAsSong() {
   return context_menu_items_.size() != 1 ? Song() : AlbumItemAsSong(context_menu_items_.value(0));
 }
 
+// Returns the first of the selected elements in form of a Song ready to be used by AlbumCoverChoiceController or invalid song if there's nothing selected.
 Song AlbumCoverManager::GetFirstSelectedAsSong() {
   return context_menu_items_.isEmpty() ? Song() : AlbumItemAsSong(context_menu_items_.value(0));
 }
@@ -741,6 +763,7 @@ Song AlbumCoverManager::AlbumItemAsSong(AlbumItem *album_item) {
   result.set_artist(album_item->data(Role_AlbumArtist).toString());
   result.set_albumartist(album_item->data(Role_AlbumArtist).toString());
   result.set_album(album_item->data(Role_Album).toString());
+  result.set_disc(album_item->data(Role_Disc).toInt());
 
   result.set_filetype(static_cast<Song::FileType>(album_item->data(Role_Filetype).toInt()));
   result.set_url(album_item->urls.constFirst());
@@ -799,9 +822,9 @@ void AlbumCoverManager::LoadCoverFromFile() {
   Song song = GetSingleSelectionAsSong();
   if (!song.is_valid()) return;
 
-  const AlbumCoverImageResult result = album_cover_choice_controller_->LoadImageFromFile(&song);
+  const AlbumCoverImageResult result = album_cover_choice_controller_->LoadImageFromFile(song);
   if (!result.image.isNull()) {
-    SaveImageToAlbums(&song, result);
+    SaveImageToAlbums(result);
   }
 
 }
@@ -822,9 +845,9 @@ void AlbumCoverManager::SaveCoverToFile() {
         break;
       case AlbumCoverLoaderOptions::Type::Embedded:
         if (song.art_embedded()) {
-          const TagReaderResult tagreaderclient_result = tagreader_client_->LoadCoverDataBlocking(song.url().toLocalFile(), result.image_data);
-          if (!tagreaderclient_result.success()) {
-            qLog(Error) << "Could not load embedded art from" << song.url() << tagreaderclient_result.error_string();
+          const TaggerResult taggerclient_result = tagger_client_->LoadCoverDataBlocking(song.url().toLocalFile(), result.image_data);
+          if (!taggerclient_result.success()) {
+            qLog(Error) << "Could not load embedded art from" << song.url() << taggerclient_result.error_string();
           }
         }
         break;
@@ -861,7 +884,7 @@ void AlbumCoverManager::LoadCoverFromURL() {
 
   const AlbumCoverImageResult result = album_cover_choice_controller_->LoadImageFromURL();
   if (result.is_valid()) {
-    SaveImageToAlbums(&song, result);
+    SaveImageToAlbums(result);
   }
 
 }
@@ -871,9 +894,9 @@ void AlbumCoverManager::SearchForCover() {
   Song song = GetFirstSelectedAsSong();
   if (!song.is_valid()) return;
 
-  const AlbumCoverImageResult result = album_cover_choice_controller_->SearchForImage(&song);
+  const AlbumCoverImageResult result = album_cover_choice_controller_->SearchForImage(song);
   if (result.is_valid()) {
-    SaveImageToAlbums(&song, result);
+    SaveImageToAlbums(result);
   }
 
 }
@@ -887,19 +910,12 @@ bool AlbumCoverManager::SaveEmbeddedCover(const AlbumItem *album_item) const {
 
 }
 
-void AlbumCoverManager::SaveImageToAlbums(Song *song, const AlbumCoverImageResult &result) {
+void AlbumCoverManager::SaveImageToAlbums(const AlbumCoverImageResult &result) {
 
   const bool save_embedded = album_cover_choice_controller_->get_save_album_cover_type() == CoverOptions::CoverType::Embedded;
 
-  QUrl cover_url;
-  if (!save_embedded) {
-    cover_url = result.cover_url;
-    if (cover_url.isEmpty() || !cover_url.isValid() || !cover_url.isLocalFile()) {
-      cover_url = album_cover_choice_controller_->SaveCoverToFileAutomatic(song, result);
-    }
-    // Saving the cover failed, keep the existing covers instead of clearing them.
-    if (cover_url.isEmpty()) return;
-  }
+  // The cover is saved once for each destination, so each album and disc has its own cover file in the cache, which is overwritten when the cover of that album and disc is changed.
+  QMap<QString, QUrl> cover_urls;
 
   // Force the found cover on all of the selected items
   for (QListWidgetItem *list_widget_item : std::as_const(context_menu_items_)) {
@@ -909,17 +925,24 @@ void AlbumCoverManager::SaveImageToAlbums(Song *song, const AlbumCoverImageResul
       continue;
     }
     Song current_song = AlbumItemAsSong(album_item);
-    QUrl album_cover_url = cover_url;
+    QUrl album_cover_url = result.cover_url;
+    if (!album_cover_url.isValid() || !album_cover_url.isLocalFile()) {
+      const QString cover_filepath = album_cover_choice_controller_->CoverFilePath(current_song, result.cover_url);
+      if (!cover_urls.contains(cover_filepath)) {
+        cover_urls.insert(cover_filepath, album_cover_choice_controller_->SaveCoverToFileAutomatic(current_song, result));
+      }
+      album_cover_url = cover_urls.value(cover_filepath);
+    }
+    // Saving the cover failed, keep the existing cover instead of clearing it.
+    if (album_cover_url.isEmpty()) continue;
     // The cover can't be embedded for this album, it's saved to a file for the album instead, like when saving a cover for a song from the player.
     if (save_embedded) {
-      album_cover_url = result.cover_url.isValid() && result.cover_url.isLocalFile() ? result.cover_url : album_cover_choice_controller_->SaveCoverToFileAutomatic(&current_song, result);
-      if (album_cover_url.isEmpty()) continue;
       // An embedded cover already in the files is shown before the cover file, and it can't be replaced, so it's no longer used, like when clearing the cover, without changing the files.
       // The album item only has the embedded cover state of its first file, so this is done for all the files, and only for the files of this album, a copy of the album in another file type is listed as another album, and its embedded cover is still used.
       album_item->setData(Role_ArtEmbedded, false);
-      album_cover_choice_controller_->SaveArtEmbeddedToSong(&current_song, false, album_item->urls);
+      album_cover_choice_controller_->SaveArtEmbeddedToSong(current_song, false, album_item->urls);
     }
-    album_cover_choice_controller_->SaveArtManualToSong(&current_song, album_cover_url);
+    album_cover_choice_controller_->SaveArtManualToSong(current_song, album_cover_url);
     UpdateCoverInList(album_item, album_cover_url);
   }
 
@@ -942,7 +965,7 @@ void AlbumCoverManager::UnsetCover() {
     album_item->setData(Role_ArtUnset, true);
 
     Song current_song = AlbumItemAsSong(album_item);
-    album_cover_choice_controller_->UnsetAlbumCoverForSong(&current_song);
+    album_cover_choice_controller_->UnsetAlbumCoverForSong(current_song);
   }
 
   UpdateFilter();
@@ -966,7 +989,7 @@ void AlbumCoverManager::ClearCover() {
     album_item->setData(Role_ArtUnset, false);
 
     Song current_song = AlbumItemAsSong(album_item);
-    album_cover_choice_controller_->ClearAlbumCoverForSong(&current_song);
+    album_cover_choice_controller_->ClearAlbumCoverForSong(current_song);
   }
 
   UpdateFilter();
@@ -980,6 +1003,7 @@ void AlbumCoverManager::DeleteCover() {
   std::optional<ConfirmedCoverFiles> confirmed_files;
   Q_FOREVER {
     songs.clear();
+    songs.reserve(list_widget_items.count());
     for (QListWidgetItem *list_widget_item : list_widget_items) {
       songs << AlbumItemAsSong(static_cast<AlbumItem*>(list_widget_item));
     }
@@ -1007,7 +1031,7 @@ void AlbumCoverManager::DeleteCover() {
     AlbumItem *album_item = static_cast<AlbumItem*>(list_widget_items.value(i));
     Song song = songs.at(i);
     // The album keeps the cover when a cover file changed since the user was asked, or deleting it failed.
-    if (!album_cover_choice_controller_->DeleteCover(&song, false, *confirmed_files)) continue;
+    if (!album_cover_choice_controller_->DeleteCover(song, false, *confirmed_files)) continue;
     // The thumbnail of the removed cover could still be loading.
     CancelAlbumCoverLoading(album_item);
     album_item->setData(Role_CoverLoaded, true);
@@ -1031,6 +1055,7 @@ SongList AlbumCoverManager::GetSongsInAlbum(const QModelIndex &idx) const {
   CollectionQuery q(db, collection_backend_->songs_table());
   q.SetColumnSpec(Song::kRowIdColumnSpec);
   q.AddWhere(u"album"_s, idx.data(Role_Album).toString());
+  q.AddDiscRequirement(idx.data(Role_Disc).toInt());
   q.SetOrderBy(u"disc, track, title"_s);
 
   QString albumartist = idx.data(Role_AlbumArtist).toString();
@@ -1107,18 +1132,19 @@ void AlbumCoverManager::SaveAndSetCover(AlbumItem *album_item, const AlbumCoverI
   else {
     const QString albumartist = album_item->data(Role_AlbumArtist).toString();
     const QString album = album_item->data(Role_Album).toString();
+    const int disc = album_item->data(Role_Disc).toInt();
     QUrl cover_url;
     if (!result.cover_url.isEmpty() && result.cover_url.isValid() && result.cover_url.isLocalFile()) {
       cover_url = result.cover_url;
     }
     else if (!result.image_data.isEmpty() || !result.image.isNull()) {
-      cover_url = album_cover_choice_controller_->SaveCoverToFileAutomatic(Song::Source::Collection, albumartist, album, QString(), QFileInfo(urls.first().toLocalFile()).path(), result, false);
+      cover_url = album_cover_choice_controller_->SaveCoverToFileAutomatic(Song::Source::Collection, albumartist, album, disc, QString(), QFileInfo(urls.first().toLocalFile()).path(), result, false);
     }
 
     if (cover_url.isEmpty()) return;
 
     // Save the image in the database
-    collection_backend_->UpdateManualAlbumArtAsync(albumartist, album, cover_url);
+    collection_backend_->UpdateManualAlbumArtAsync(albumartist, album, disc, cover_url);
 
     // Update the icon in our list
     UpdateCoverInList(album_item, cover_url);
@@ -1189,6 +1215,7 @@ void AlbumCoverManager::UpdateExportStatus(const int exported, const int skipped
 
 }
 
+// Until the thumbnail is loaded, the album is checked for a cover instead of the thumbnail.
 bool AlbumCoverManager::ItemHasCover(const AlbumItem &album_item) const {
 
   // The thumbnails are loaded in the background, until then the items show no cover, then albums with covers would be handled as albums without covers, like when fetching the missing covers, which replaces the covers.
@@ -1231,14 +1258,15 @@ quint64 AlbumCoverManager::AddCoverSave(AlbumItem *album_item, const bool art_em
 
 }
 
+// Saves the cover in the files of the album, the collection is updated when the cover is saved, also when the album is no longer listed.
 void AlbumCoverManager::SaveEmbeddedCoverToFiles(AlbumItem *album_item, const SaveTagCoverData &save_tag_cover_data, const bool art_embedded) {
 
   const quint64 id = AddCoverSave(album_item, art_embedded);
   const QList<QUrl> urls = album_item->urls;
   for (const QUrl &url : urls) {
-    TagReaderReplyPtr reply = tagreader_client_->SaveCoverAsync(url.toLocalFile(), save_tag_cover_data);
+    TaggerReplyPtr reply = tagger_client_->SaveCoverAsync(url.toLocalFile(), save_tag_cover_data);
     SharedPtr<QMetaObject::Connection> connection = make_shared<QMetaObject::Connection>();
-    *connection = QObject::connect(&*reply, &TagReaderReply::Finished, this, [this, reply, id, url, connection]() {
+    *connection = QObject::connect(&*reply, &TaggerReply::Finished, this, [this, reply, id, url, connection]() {
       SaveEmbeddedCoverFinished(reply, id, url);
       QObject::disconnect(*connection);
     });
@@ -1246,7 +1274,7 @@ void AlbumCoverManager::SaveEmbeddedCoverToFiles(AlbumItem *album_item, const Sa
 
 }
 
-void AlbumCoverManager::SaveEmbeddedCoverFinished(TagReaderReplyPtr reply, const quint64 id, const QUrl &url) {
+void AlbumCoverManager::SaveEmbeddedCoverFinished(TaggerReplyPtr reply, const quint64 id, const QUrl &url) {
 
   const QHash<quint64, CoverSave>::iterator it = cover_saves_.find(id);
   if (it == cover_saves_.end()) return;
@@ -1270,7 +1298,7 @@ void AlbumCoverManager::SaveEmbeddedCoverFinished(TagReaderReplyPtr reply, const
   if (finished_cover_save.saved_urls.isEmpty()) return;
 
   Song song = finished_cover_save.song;
-  album_cover_choice_controller_->SaveArtEmbeddedToSong(&song, finished_cover_save.art_embedded, finished_cover_save.saved_urls);
+  album_cover_choice_controller_->SaveArtEmbeddedToSong(song, finished_cover_save.art_embedded, finished_cover_save.saved_urls);
 
   AlbumItem *album_item = finished_cover_save.album_item;
   if (!album_item) return;

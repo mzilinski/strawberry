@@ -33,6 +33,12 @@
 #include <QDesktopServices>
 #include <QElapsedTimer>
 #include <QThread>
+#include <QTimer>
+#include <QApplication>
+#include <QProcess>
+#include <QEvent>
+#include <QMessageBox>
+#include <QWidget>
 
 #include "utilities/filemanagerutils.h"
 #include "test_utils.h"
@@ -72,12 +78,32 @@ class FileManagerUtilsTest : public ::testing::Test {
 
   void TearDown() override {
 
+    // A query which is still running would open the directories with the real file manager after the URL handler is removed.
+    EXPECT_TRUE(WaitForXdgMime());
     QDesktopServices::unsetUrlHandler(u"file"_s);
     for (const QPair<QByteArray, QByteArray> &env : std::as_const(saved_env_)) {
       if (env.second.isNull()) qunsetenv(env.first.constData());
       else qputenv(env.first.constData(), env.second);
     }
 
+  }
+
+  // The default file manager is queried without waiting for xdg-mime, and the directories are opened when it finished, this waits until then.
+  static bool WaitForXdgMime() {
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 15000) {
+      QCoreApplication::processEvents();
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      if (QCoreApplication::instance()->findChildren<QProcess*>(u"xdg-mime"_s, Qt::FindDirectChildrenOnly).isEmpty()) return true;
+      QThread::msleep(10);
+    }
+    return false;
+  }
+
+  static void OpenInFileBrowser(const QList<QUrl> &urls, QWidget *parent = nullptr) {
+    Utilities::OpenInFileBrowser(urls, parent);
+    EXPECT_TRUE(WaitForXdgMime());
   }
 
   void SaveEnv(const char *name) {
@@ -104,8 +130,9 @@ class FileManagerUtilsTest : public ::testing::Test {
   }
 
   // A fake file manager in a directory other than /usr/bin, which writes its arguments, one per line, for each time it is started.
-  QString WriteFileManager(const QString &name) const {
-    const QString filename = root_ + u"/fm/"_s + name;
+  QString WriteFileManager(const QString &name, const QString &directory = u"fm"_s) const {
+    if (!QDir(root_).mkpath(directory)) return QString();
+    const QString filename = root_ + u'/' + directory + u'/' + name;
     WriteScript(filename, u"printf '%s\\n' \"$@\" --- >> '%1/fm-args'"_s.arg(root_));
     return filename;
   }
@@ -132,6 +159,7 @@ class FileManagerUtilsTest : public ::testing::Test {
         }
       }
       if (starts.count() >= count) break;
+      QCoreApplication::processEvents();
       QThread::msleep(20);
     }
     return starts;
@@ -158,7 +186,7 @@ TEST_F(FileManagerUtilsTest, KnownFileManagerInOtherDirectorySelectsFile) {
 
   WriteDesktopFile(WriteFileManager(u"dolphin"_s) + u" --new-window %U"_s);
 
-  Utilities::OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
 
   const QList<QStringList> starts = WaitForFileManagerStarts(1);
   ASSERT_EQ(1, starts.count());
@@ -171,7 +199,7 @@ TEST_F(FileManagerUtilsTest, FileManagerWithDirectoryArgumentOpensDirectory) {
 
   WriteDesktopFile(WriteFileManager(u"thunar"_s) + u" %F"_s);
 
-  Utilities::OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
 
   const QList<QStringList> starts = WaitForFileManagerStarts(1);
   ASSERT_EQ(1, starts.count());
@@ -184,7 +212,7 @@ TEST_F(FileManagerUtilsTest, DefaultFileManagerIsQueriedOnce) {
 
   WriteDesktopFile(WriteFileManager(u"nautilus"_s) + u" %U"_s);
 
-  Utilities::OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s) << FileUrl(u"b/2.flac"_s));
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s) << FileUrl(u"b/2.flac"_s));
 
   EXPECT_EQ(2, WaitForFileManagerStarts(2).count());
   EXPECT_EQ(1, XdgMimeCalls());
@@ -196,7 +224,7 @@ TEST_F(FileManagerUtilsTest, KfmclientOpensDirectory) {
 
   WriteDesktopFile(WriteFileManager(u"kfmclient"_s) + u" openURL %u"_s);
 
-  Utilities::OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
 
   EXPECT_EQ(QList<QUrl>() << DirectoryUrl(u"a/1.flac"_s), url_handler_.urls());
   QThread::msleep(200);
@@ -209,7 +237,7 @@ TEST_F(FileManagerUtilsTest, ExecWithOnlyFieldCodesOpensDirectory) {
 
   WriteDesktopFile(u"%U"_s);
 
-  Utilities::OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
 
   EXPECT_EQ(QList<QUrl>() << DirectoryUrl(u"a/1.flac"_s), url_handler_.urls());
 
@@ -220,7 +248,7 @@ TEST_F(FileManagerUtilsTest, UnknownFileManagerOpensDirectory) {
 
   WriteDesktopFile(WriteFileManager(u"nemo"_s) + u" %U"_s);
 
-  Utilities::OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
 
   EXPECT_EQ(QList<QUrl>() << DirectoryUrl(u"a/1.flac"_s), url_handler_.urls());
   QThread::msleep(200);
@@ -233,13 +261,71 @@ TEST_F(FileManagerUtilsTest, FileManagerWhichCannotBeStartedOpensDirectory) {
 
   WriteDesktopFile(root_ + u"/missing/nautilus %U"_s);
 
-  Utilities::OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
 
   EXPECT_EQ(QList<QUrl>() << DirectoryUrl(u"a/1.flac"_s), url_handler_.urls());
 
 }
 
-// Regression test: xdg-mime was waited for up to 30 seconds for each directory.
+// Regression test: the desktop file was read as an INI file, so the quotes were removed from the program path, and it was split on the space in it.
+TEST_F(FileManagerUtilsTest, QuotedProgramPathWithSpaceSelectsFile) {
+
+  WriteDesktopFile(u'"' + WriteFileManager(u"dolphin"_s, u"file managers"_s) + u"\" --new-window %U"_s);
+
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+
+  const QList<QStringList> starts = WaitForFileManagerStarts(1);
+  ASSERT_EQ(1, starts.count());
+  EXPECT_EQ(QStringList() << u"--new-window"_s << u"--select"_s << FilePath(u"a/1.flac"_s), starts.first());
+  EXPECT_TRUE(url_handler_.urls().isEmpty());
+
+}
+
+// Regression test: the desktop file was read as an INI file, which made a list of an Exec with a comma, so there was no program.
+TEST_F(FileManagerUtilsTest, ExecWithCommaSelectsFile) {
+
+  WriteDesktopFile(WriteFileManager(u"dolphin"_s) + u" --geometry=800,600 %U"_s);
+
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+
+  const QList<QStringList> starts = WaitForFileManagerStarts(1);
+  ASSERT_EQ(1, starts.count());
+  EXPECT_EQ(QStringList() << u"--geometry=800,600"_s << u"--select"_s << FilePath(u"a/1.flac"_s), starts.first());
+  EXPECT_TRUE(url_handler_.urls().isEmpty());
+
+}
+
+// The escape sequences of the desktop file and of the quoted arguments are replaced, and %% is a percent sign.
+TEST_F(FileManagerUtilsTest, ExecArgumentsAreUnescaped) {
+
+  WriteDesktopFile(WriteFileManager(u"dolphin"_s) + u" \"--title=a \\\\\"b\\\\\" \\\\$c\" \"--name=d\\se\" 100%% %U"_s);
+
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+
+  const QList<QStringList> starts = WaitForFileManagerStarts(1);
+  ASSERT_EQ(1, starts.count());
+  EXPECT_EQ(QStringList() << u"--title=a \"b\" $c"_s << u"--name=d e"_s << u"100%"_s << u"--select"_s << FilePath(u"a/1.flac"_s), starts.first());
+
+}
+
+// Only the Exec key of the Desktop Entry group is used, not the localized keys or the Exec of an action.
+TEST_F(FileManagerUtilsTest, ExecOfDesktopEntryGroupIsUsed) {
+
+  const QString file_manager = WriteFileManager(u"dolphin"_s);
+  QFile file(root_ + u"/data/applications/test-fm.desktop"_s);
+  ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+  file.write(QString(u"# Comment\n[Desktop Entry]\nType=Application\nExec[de] = "_s + root_ + u"/missing/de %U\nExec = "_s + file_manager + u" --new-window %U\n\n[Desktop Action other]\nExec="_s + root_ + u"/missing/other %U\n"_s).toUtf8());
+  file.close();
+
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+
+  const QList<QStringList> starts = WaitForFileManagerStarts(1);
+  ASSERT_EQ(1, starts.count());
+  EXPECT_EQ(QStringList() << u"--new-window"_s << u"--select"_s << FilePath(u"a/1.flac"_s), starts.first());
+
+}
+
+// Regression test: xdg-mime was waited for up to 30 seconds for each directory, and then on the GUI thread.
 TEST_F(FileManagerUtilsTest, XdgMimeWhichDoesNotFinishOpensDirectory) {
 
   WriteDesktopFile(WriteFileManager(u"nautilus"_s) + u" %U"_s);
@@ -248,9 +334,43 @@ TEST_F(FileManagerUtilsTest, XdgMimeWhichDoesNotFinishOpensDirectory) {
   QElapsedTimer timer;
   timer.start();
   Utilities::OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+  EXPECT_LT(timer.elapsed(), 1000);
+  EXPECT_TRUE(url_handler_.urls().isEmpty());
 
+  // When it doesn't finish in time, the directory is opened with the default application for directories.
+  EXPECT_TRUE(WaitForXdgMime());
   EXPECT_LT(timer.elapsed(), 15000);
   EXPECT_EQ(QList<QUrl>() << DirectoryUrl(u"a/1.flac"_s), url_handler_.urls());
+
+}
+
+// When xdg-mime can't be started, the process doesn't finish, and the directory is still opened.
+TEST_F(FileManagerUtilsTest, MissingXdgMimeOpensDirectory) {
+
+  WriteDesktopFile(WriteFileManager(u"nautilus"_s) + u" %U"_s);
+  ASSERT_TRUE(QFile::remove(root_ + u"/bin/xdg-mime"_s));
+  qputenv("PATH", QString(root_ + u"/bin"_s).toLocal8Bit());
+
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+
+  EXPECT_EQ(QList<QUrl>() << DirectoryUrl(u"a/1.flac"_s), url_handler_.urls());
+
+}
+
+// Regression test: the GUI thread waited for xdg-mime, also when it finished.
+TEST_F(FileManagerUtilsTest, XdgMimeIsNotWaitedFor) {
+
+  WriteDesktopFile(WriteFileManager(u"nautilus"_s) + u" %U"_s);
+  WriteXdgMime(u"sleep 2\necho test-fm.desktop"_s);
+
+  QElapsedTimer timer;
+  timer.start();
+  Utilities::OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/1.flac"_s));
+  EXPECT_LT(timer.elapsed(), 1000);
+
+  const QList<QStringList> starts = WaitForFileManagerStarts(1);
+  ASSERT_EQ(1, starts.count());
+  EXPECT_EQ(QStringList() << u"--select"_s << FilePath(u"a/1.flac"_s), starts.first());
 
 }
 
@@ -259,10 +379,87 @@ TEST_F(FileManagerUtilsTest, NoDirectoriesDoesNotQueryDefaultFileManager) {
 
   WriteDesktopFile(WriteFileManager(u"nautilus"_s) + u" %U"_s);
 
-  Utilities::OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/missing.flac"_s) << QUrl(u"https://www.strawberrymusicplayer.org/song.flac"_s));
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/missing.flac"_s) << QUrl(u"https://www.strawberrymusicplayer.org/song.flac"_s));
 
   EXPECT_EQ(0, XdgMimeCalls());
   EXPECT_TRUE(url_handler_.urls().isEmpty());
+
+}
+
+// The file in a directory which is opened is the first one which exists, a file which doesn't exist doesn't skip the directory.
+TEST_F(FileManagerUtilsTest, MissingFileDoesNotSkipItsDirectory) {
+
+  WriteDesktopFile(WriteFileManager(u"dolphin"_s) + u" --new-window %U"_s);
+
+  OpenInFileBrowser(QList<QUrl>() << FileUrl(u"a/missing.flac"_s) << FileUrl(u"a/1.flac"_s));
+
+  const QList<QStringList> starts = WaitForFileManagerStarts(1);
+  ASSERT_EQ(1, starts.count());
+  EXPECT_EQ(QStringList() << u"--new-window"_s << u"--select"_s << FilePath(u"a/1.flac"_s), starts.first());
+
+}
+
+// With too many directories, nothing is opened, also now that the files after the limit are not checked.
+TEST_F(FileManagerUtilsTest, TooManyDirectoriesOpensNothing) {
+
+  WriteDesktopFile(WriteFileManager(u"nautilus"_s) + u" %U"_s);
+
+  QList<QUrl> urls;
+  for (int i = 0; i < 52; ++i) {
+    const QString file = u"many/%1/song.flac"_s.arg(i);
+    ASSERT_TRUE(QDir().mkpath(QFileInfo(FilePath(file)).path()));
+    QFile song_file(FilePath(file));
+    ASSERT_TRUE(song_file.open(QIODevice::WriteOnly));
+    urls << FileUrl(file);
+  }
+
+  QWidget parent;
+  QMessageBox::Icon dialog_icon = QMessageBox::NoIcon;
+  QTimer::singleShot(0, &parent, [&dialog_icon]() {
+    QMessageBox *messagebox = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (!messagebox) return;
+    dialog_icon = messagebox->icon();
+    messagebox->reject();
+  });
+
+  OpenInFileBrowser(urls, &parent);
+
+  EXPECT_EQ(QMessageBox::Critical, dialog_icon);
+  EXPECT_EQ(0, XdgMimeCalls());
+
+}
+
+// Regression test: the dialog asking about opening many directories had no parent, so it could open behind the main window instead of over it.
+TEST_F(FileManagerUtilsTest, ConfirmationDialogHasTheParent) {
+
+  WriteDesktopFile(WriteFileManager(u"nautilus"_s) + u" %U"_s);
+
+  QList<QUrl> urls;
+  for (int i = 0; i < 6; ++i) {
+    const QString file = u"many/%1/song.flac"_s.arg(i);
+    ASSERT_TRUE(QDir().mkpath(QFileInfo(FilePath(file)).path()));
+    QFile song_file(FilePath(file));
+    ASSERT_TRUE(song_file.open(QIODevice::WriteOnly));
+    urls << FileUrl(file);
+  }
+
+  QWidget parent;
+  QWidget *dialog_parent = nullptr;
+  bool dialog_shown = false;
+  // The dialog is cancelled when it's shown, then nothing is opened.
+  QTimer::singleShot(0, &parent, [&dialog_parent, &dialog_shown]() {
+    QMessageBox *messagebox = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (!messagebox) return;
+    dialog_shown = true;
+    dialog_parent = messagebox->parentWidget();
+    messagebox->reject();
+  });
+
+  OpenInFileBrowser(urls, &parent);
+
+  EXPECT_TRUE(dialog_shown);
+  EXPECT_EQ(&parent, dialog_parent);
+  EXPECT_EQ(0, XdgMimeCalls());
 
 }
 

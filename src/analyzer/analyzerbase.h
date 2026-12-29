@@ -5,6 +5,7 @@
    Copyright 2009-2012, David Sansome <me@davidsansome.com>
    Copyright 2010, 2012, 2014, John Maguire <john.maguire@gmail.com>
    Copyright 2017, Santiago Gil
+   Copyright 2018-2026, Jonas Kvinge <jonas@jkvinge.net>
 
    Strawberry is free software: you can redistribute it and/or modify
    it under the terms of the GNU General Public License as published by
@@ -35,6 +36,10 @@
 #include <QBasicTimer>
 #include <QString>
 #include <QPainter>
+#include <QColor>
+#include <QPixmap>
+#include <QRectF>
+#include <QSize>
 
 #include "includes/shared_ptr.h"
 #include "analyzer/fht.h"
@@ -71,25 +76,33 @@ class AnalyzerBase : public QWidget {
   void timerEvent(QTimerEvent *e) override;
   void changeEvent(QEvent *e) override;
 
-  int resizeExponent(int exp);
-  int resizeForBands(const int bands);
-  virtual void init() {}
-  virtual void transform(Scope &scope);
+  virtual void transform(Scope &scope) = 0;
   virtual void analyze(QPainter &p, const Scope &s, const bool new_frame) = 0;
   virtual void demo(QPainter &p);
 
+  QPixmap CreatePixmap(const QSize &size);
+  QPixmap CreatePixmap(const int pixmap_width, const int pixmap_height) { return CreatePixmap(QSize(pixmap_width, pixmap_height)); }
+
+  static QRectF PixmapRect(const QPixmap &pixmap, const qreal source_x, const qreal source_y, const qreal source_width, const qreal source_height);
+
+  static void DrawPixelOutline(QPainter &p, const int x, const int y, const int outline_width, const int outline_height, const QColor &color);
+  static void DrawPixelLine(QPainter &p, const int x1, const int x2, const int y, const QColor &color);
+
   void interpolate(const Scope &in_scope, Scope &out_scope);
-  void initSin(Scope &v, const uint size = 6000);
 
  protected:
   QBasicTimer timer_;
   FHT *fht_;
   SharedPtr<EngineBase> engine_;
   Scope lastscope_;
+  Scope paused_scope_;
 
   bool new_frame_;
   bool is_playing_;
   int timeout_;
+
+ private:
+  qreal pixmap_device_pixel_ratio_;
 };
 
 #endif  // ANALYZERBASE_H

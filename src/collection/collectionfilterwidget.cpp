@@ -21,6 +21,7 @@
 
 #include "config.h"
 
+#include <optional>
 #include <utility>
 
 #include <QApplication>
@@ -85,7 +86,7 @@ CollectionFilterWidget::CollectionFilterWidget(QWidget *parent)
 
   ui_->search_field->setToolTip(FilterParser::ToolTip());
 
-  QObject::connect(ui_->search_field, &SearchField::returnPressed, this, &CollectionFilterWidget::ReturnPressed);
+  QObject::connect(ui_->search_field, &SearchField::returnPressed, this, &CollectionFilterWidget::SearchFieldReturnPressed);
   QObject::connect(timer_filter_delay_, &QTimer::timeout, this, &CollectionFilterWidget::FilterDelayTimeout);
 
   timer_filter_delay_->setInterval(kFilterDelay);
@@ -210,7 +211,7 @@ void CollectionFilterWidget::Init(CollectionModel *model, CollectionFilter *filt
       model_->SetGroupBy(CollectionModel::Grouping(CollectionModel::GroupBy::AlbumArtist, CollectionModel::GroupBy::AlbumDisc, CollectionModel::GroupBy::None), false);
     }
     s.endGroup();
-    CheckCurrentGrouping(model_->GetGroupBy());
+    CheckCurrentGrouping();
   }
 
   // GroupingChanged() saves the grouping, so connect it after restoring the grouping from the settings.
@@ -296,7 +297,7 @@ void CollectionFilterWidget::UpdateGroupByActions() {
   group_by_menu_->addActions(group_by_group_->actions());
   QObject::connect(group_by_group_, &QActionGroup::triggered, this, &CollectionFilterWidget::GroupByClicked);
   if (model_) {
-    CheckCurrentGrouping(model_->GetGroupBy());
+    CheckCurrentGrouping();
   }
 
 }
@@ -341,7 +342,14 @@ QActionGroup *CollectionFilterWidget::CreateGroupByActions(const QString &saved_
       QDataStream ds(&bytes, QIODevice::ReadOnly);
       CollectionModel::Grouping g;
       ds >> g;
-      ret->addAction(CreateGroupByAction(QUrl::fromPercentEncoding(name.toUtf8()), parent, g));
+      QAction *action = CreateGroupByAction(QUrl::fromPercentEncoding(name.toUtf8()), parent, g);
+      // Groupings saved by older versions don't have the setting, they keep the current setting.
+      if (!ds.atEnd()) {
+        bool separate_albums_by_grouping = false;
+        ds >> separate_albums_by_grouping;
+        action->setProperty("separate_albums_by_grouping", separate_albums_by_grouping);
+      }
+      ret->addAction(action);
     }
   }
   else {
@@ -358,7 +366,10 @@ QActionGroup *CollectionFilterWidget::CreateGroupByActions(const QString &saved_
   sep2->setSeparator(true);
   ret->addAction(sep2);
 
-  ret->addAction(CreateGroupByAction(tr("Advanced grouping..."), parent, CollectionModel::Grouping()));
+  // The advanced grouping has no grouping, a saved grouping can have none as the first level.
+  QAction *action_advanced = new QAction(tr("Advanced grouping..."), parent);
+  action_advanced->setCheckable(true);
+  ret->addAction(action_advanced);
 
   return ret;
 
@@ -368,10 +379,7 @@ QAction *CollectionFilterWidget::CreateGroupByAction(const QString &text, QObjec
 
   QAction *ret = new QAction(text, parent);
   ret->setCheckable(true);
-
-  if (grouping.first != CollectionModel::GroupBy::None) {
-    ret->setProperty("group_by", QVariant::fromValue(grouping));
-  }
+  ret->setProperty("group_by", QVariant::fromValue(grouping));
 
   return ret;
 
@@ -395,12 +403,13 @@ void CollectionFilterWidget::SaveGroupBy() {
   }
   QByteArray buffer;
   QDataStream datastream(&buffer, QIODevice::WriteOnly);
-  datastream << model_->GetGroupBy();
-  s.setValue(SavedGroupingManager::kVersion, u"1"_s);
-  s.setValue(QUrl::toPercentEncoding(name), buffer);
+  // Older versions only read the grouping.
+  datastream << model_->GetGroupBy() << model_->separate_albums_by_grouping();
+  SavedGroupingManager::SaveGrouping(s, name, buffer);
   s.endGroup();
 
   UpdateGroupByActions();
+  Q_EMIT SavedGroupingsChanged();
 
 }
 
@@ -409,6 +418,7 @@ void CollectionFilterWidget::ShowGroupingManager() {
   if (!groupings_manager_) {
     groupings_manager_ = new SavedGroupingManager(saved_groupings_settings_group_, this);
     QObject::connect(groupings_manager_, &SavedGroupingManager::UpdateGroupByActions, this, &CollectionFilterWidget::UpdateGroupByActions);
+    QObject::connect(groupings_manager_, &SavedGroupingManager::UpdateGroupByActions, this, &CollectionFilterWidget::SavedGroupingsChanged);
   }
 
   groupings_manager_->UpdateModel();
@@ -438,14 +448,18 @@ void CollectionFilterWidget::FocusOnFilter(QKeyEvent *event) {
 void CollectionFilterWidget::GroupByClicked(QAction *action) {
 
   if (action->property("group_by").isNull()) {
+    if (model_) {
+      CheckCurrentGrouping();
+    }
     group_by_dialog_->show();
     return;
   }
 
   if (!model_) return;
 
-  CollectionModel::Grouping g = action->property("group_by").value<CollectionModel::Grouping>();
-  model_->SetGroupBy(g);
+  const CollectionModel::Grouping g = action->property("group_by").value<CollectionModel::Grouping>();
+  const QVariant separate_albums_by_grouping = action->property("separate_albums_by_grouping");
+  model_->SetGroupBy(g, separate_albums_by_grouping.isNull() ? std::optional<bool>() : separate_albums_by_grouping.toBool());
 
 }
 
@@ -463,34 +477,36 @@ void CollectionFilterWidget::GroupingChanged(const CollectionModel::Grouping g, 
   }
 
   // Now make sure the correct action is checked
-  CheckCurrentGrouping(g);
+  CheckCurrentGrouping();
 
 }
 
-void CollectionFilterWidget::CheckCurrentGrouping(const CollectionModel::Grouping g) {
+// Several actions can have the current grouping, for example a saved grouping with the same levels as one of the predefined groupings.
+// The checked action is kept when it has the current grouping, since it's the one which was clicked, otherwise a grouping saved with the current setting for separating albums is preferred.
+void CollectionFilterWidget::CheckCurrentGrouping() {
 
   if (!group_by_group_) {
     UpdateGroupByActions();
   }
 
+  // The advanced action is checked when no other action has the current grouping.
   const QList<QAction*> actions = group_by_group_->actions();
+  QAction *current_action = actions.last();
   for (QAction *action : actions) {
-    if (action->property("group_by").isNull()) continue;
+    if (action->property("group_by").isNull() || action->property("group_by").value<CollectionModel::Grouping>() != model_->GetGroupBy()) continue;
 
-    if (g == action->property("group_by").value<CollectionModel::Grouping>()) {
-      action->setChecked(true);
-      return;
+    const QVariant separate_albums_by_grouping = action->property("separate_albums_by_grouping");
+    if (!separate_albums_by_grouping.isNull() && separate_albums_by_grouping.toBool() != model_->separate_albums_by_grouping()) continue;
+
+    if (action->isChecked()) return;
+
+    if (current_action == actions.last() || (!separate_albums_by_grouping.isNull() && current_action->property("separate_albums_by_grouping").isNull())) {
+      current_action = action;
     }
   }
 
-  // Check the advanced action
-  QAction *action = actions.last();
-  action->setChecked(true);
+  current_action->setChecked(true);
 
-}
-
-void CollectionFilterWidget::SetFilterHint(const QString &hint) {
-  ui_->search_field->setPlaceholderText(hint);
 }
 
 void CollectionFilterWidget::SetFilterMode(CollectionFilterOptions::FilterMode filter_mode) {
@@ -505,17 +521,18 @@ void CollectionFilterWidget::SetFilterMode(CollectionFilterOptions::FilterMode f
 }
 
 void CollectionFilterWidget::ShowInCollection(const QString &search) {
+
+  // The search field is disabled while only the duplicates or the untagged songs are shown, then the search would be applied to them, and it couldn't be changed or cleared, so all songs are shown again.
+  if (!ui_->search_field->isEnabled()) {
+    SetFilterMode(CollectionFilterOptions::FilterMode::All);
+    Q_EMIT FilterModeChanged(CollectionFilterOptions::FilterMode::All);
+  }
+
   ui_->search_field->setText(search);
+
 }
 
-void CollectionFilterWidget::SetAgeFilterEnabled(bool enabled) {
-  filter_age_menu_->setEnabled(enabled);
-}
-
-void CollectionFilterWidget::SetGroupByEnabled(bool enabled) {
-  group_by_menu_->setEnabled(enabled);
-}
-
+// Adds a tool button between the search field and the options button, with the same style and icon size as the options button.
 void CollectionFilterWidget::AddButton(QToolButton *button) {
 
   button->setAutoRaise(true);
@@ -568,6 +585,18 @@ void CollectionFilterWidget::FilterTextChanged(const QString &text) {
     timer_filter_delay_->stop();
     FilterDelayTimeout();
   }
+
+}
+
+void CollectionFilterWidget::SearchFieldReturnPressed() {
+
+  // A delayed filter is applied first, so the songs which are added are the songs matching the text in the search field, not the songs of the unfiltered collection.
+  if (timer_filter_delay_->isActive()) {
+    timer_filter_delay_->stop();
+    FilterDelayTimeout();
+  }
+
+  Q_EMIT ReturnPressed();
 
 }
 

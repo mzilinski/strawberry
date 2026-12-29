@@ -66,3 +66,10 @@ void GlobalShortcutsBackend::Unregister() {
   active_ = false;
 
 }
+
+// The shortcuts were changed in the settings, also when the key is the same as before, so the backends set them, instead of loading the shortcuts the system has.
+void GlobalShortcutsBackend::MarkShortcutsChanged(const QStringList &ids) {
+
+  Q_UNUSED(ids)
+
+}

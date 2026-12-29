@@ -102,6 +102,7 @@ StreamingSearchView::StreamingSearchView(QWidget *parent)
       context_menu_(nullptr),
       search_for_this_(nullptr),
       group_by_actions_(nullptr),
+      group_by_separator_(nullptr),
       front_model_(nullptr),
       back_model_(nullptr),
       current_model_(nullptr),
@@ -175,12 +176,11 @@ void StreamingSearchView::Init(const StreamingServicePtr service, const SharedPt
   back_proxy_->sort(0);
 
   // Add actions to the settings menu
-  group_by_actions_ = CollectionFilterWidget::CreateGroupByActions(SavedGroupingManager::GetSavedGroupingsSettingsGroup(service_->settings_group()), this);
   QMenu *settings_menu = new QMenu(this);
-  settings_menu->addActions(group_by_actions_->actions());
-  settings_menu->addSeparator();
+  group_by_separator_ = settings_menu->addSeparator();
   settings_menu->addAction(IconLoader::Load(u"configure"_s), tr("Configure %1...").arg(Song::DescriptionForSource(service_->source())), this, &StreamingSearchView::Configure);
   ui_->settings->setMenu(settings_menu);
+  UpdateGroupByActions();
 
   swap_models_timer_->setSingleShot(true);
   swap_models_timer_->setInterval(kSwapModelsTimeoutMsec);
@@ -189,7 +189,6 @@ void StreamingSearchView::Init(const StreamingServicePtr service, const SharedPt
   QObject::connect(ui_->radiobutton_search_artists, &QRadioButton::clicked, this, &StreamingSearchView::SearchArtistsClicked);
   QObject::connect(ui_->radiobutton_search_albums, &QRadioButton::clicked, this, &StreamingSearchView::SearchAlbumsClicked);
   QObject::connect(ui_->radiobutton_search_songs, &QRadioButton::clicked, this, &StreamingSearchView::SearchSongsClicked);
-  QObject::connect(group_by_actions_, &QActionGroup::triggered, this, &StreamingSearchView::GroupByClicked);
 
   QObject::connect(ui_->search, &SearchField::textChanged, this, &StreamingSearchView::TextEdited);
   QObject::connect(ui_->results, &AutoExpandingTreeView::AddToPlaylistSignal, this, &StreamingSearchView::AddToPlaylist);
@@ -510,6 +509,7 @@ void StreamingSearchView::SearchSongsAvailable(const int service_id, const SongM
 
 }
 
+// Returns the results for the songs that are not shown yet, and remembers them as shown.
 StreamingSearchModel::ResultList StreamingSearchView::NewResults(const SongMap &songs) {
 
   StreamingSearchModel::ResultList results;
@@ -549,6 +549,7 @@ void StreamingSearchView::SearchError(const int id, const QString &error) {
 
 }
 
+// Whether the service's search ID belongs to the search that is shown.
 bool StreamingSearchView::IsCurrentSearch(const int service_id) const {
 
   const QMap<int, int>::const_iterator it = pending_searches_.constFind(service_id);
@@ -695,9 +696,16 @@ void StreamingSearchView::Configure() {
 void StreamingSearchView::GroupByClicked(QAction *action) {
 
   if (action->property("group_by").isNull()) {
+    CheckCurrentGrouping(front_model_->group_by());
     if (!group_by_dialog_) {
       group_by_dialog_ = make_unique<GroupByDialog>();
       QObject::connect(&*group_by_dialog_, &GroupByDialog::Accepted, this, &StreamingSearchView::SetGroupBy);
+    }
+
+    // The dialog can already be open, then the choices made in it are kept.
+    // The search doesn't separate albums by grouping.
+    if (!group_by_dialog_->isVisible()) {
+      group_by_dialog_->CollectionGroupingChanged(front_model_->group_by(), false);
     }
 
     group_by_dialog_->show();
@@ -734,6 +742,12 @@ void StreamingSearchView::ApplyGroupBy(const CollectionModel::Grouping g) {
   front_model_->SetGroupBy(g, true);
   back_model_->SetGroupBy(g, false);
 
+  CheckCurrentGrouping(g);
+
+}
+
+void StreamingSearchView::CheckCurrentGrouping(const CollectionModel::Grouping g) {
+
   // Make sure the correct action is checked.
   const QList<QAction*> actions = group_by_actions_->actions();
   for (QAction *action : actions) {
@@ -747,6 +761,23 @@ void StreamingSearchView::ApplyGroupBy(const CollectionModel::Grouping g) {
 
   // Check the advanced action
   actions.last()->setChecked(true);
+
+}
+
+void StreamingSearchView::UpdateGroupByActions() {
+
+  // The saved groupings are shared with the collection views of the service, and are read again when they change there.
+  if (group_by_actions_) {
+    qDeleteAll(group_by_actions_->actions());
+    delete group_by_actions_;
+  }
+
+  group_by_actions_ = CollectionFilterWidget::CreateGroupByActions(SavedGroupingManager::GetSavedGroupingsSettingsGroup(service_->settings_group()), this);
+  ui_->settings->menu()->insertActions(group_by_separator_, group_by_actions_->actions());
+  QObject::connect(group_by_actions_, &QActionGroup::triggered, this, &StreamingSearchView::GroupByClicked);
+  if (front_model_) {
+    CheckCurrentGrouping(front_model_->group_by());
+  }
 
 }
 

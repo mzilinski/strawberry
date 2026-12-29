@@ -68,6 +68,7 @@
 #include <QVersionNumber>
 
 #include "constants/timeconstants.h"
+#include "constants/equalizerconstants.h"
 #include "constants/backendsettings.h"
 #include "utilities/useragent.h"
 #include "core/logging.h"
@@ -105,8 +106,7 @@ constexpr int kGstStateTimeoutNanosecs = 10000000;
 constexpr std::chrono::milliseconds kFaderFudgeMsec = 2000ms;
 constexpr std::chrono::milliseconds kFaderTimeoutMsec = 3000ms;
 
-constexpr int kEqBandCount = 10;
-constexpr int kEqBandFrequencies[] = { 60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000 };
+constexpr int kEqBandCount = EqualizerConstants::kBandCount;
 
 // When within this many seconds of track end during gapless playback, ignore buffering messages
 constexpr int kIgnoreBufferingNearEndSeconds = 5;
@@ -119,6 +119,8 @@ constexpr int kIgnoreBufferingNearEndSeconds = 5;
 
 std::atomic<int> GstEnginePipeline::sId{1};
 
+// Separate shared thread pool for manufactured-EOS pad sends (see ErrorMessageReceived()).
+// These can block for as long as the current track takes to finish draining, so they must not share the per-pipeline state-change thread pool with gst_element_set_state() calls, which are expected to complete quickly and whose timely completion drives playback control (pause/stop/seek); sharing would let a long-blocked pad send starve state changes.
 QThreadPool *GstEnginePipeline::shared_pad_send_threadpool() {
 
   // C++11 guarantees thread-safe initialization of static local variables
@@ -319,6 +321,7 @@ GstEnginePipeline::~GstEnginePipeline() {
 
 }
 
+// The setters must be called before InitFromUrl().
 void GstEnginePipeline::set_output_device(const QString &output, const QVariant &device) {
 
   output_ = output;
@@ -589,6 +592,7 @@ bool GstEnginePipeline::Finish() {
 
 }
 
+// Creates the pipeline, returns false on error
 bool GstEnginePipeline::InitFromUrl(const QUrl &media_url, const QUrl &stream_url, const QByteArray &gst_url, const qint64 beginning_offset_nanosec, const qint64 end_offset_nanosec, const double ebur128_loudness_normalizing_gain_db, QString &error) {
 
   raw_stream_metadata_ = EngineMetadata();
@@ -866,7 +870,7 @@ bool GstEnginePipeline::InitAudioBin(QString &error) {
     for (int i = 0; i < kEqBandCount; ++i) {
       GstObject *band = GST_OBJECT(gst_child_proxy_get_child_by_index(GST_CHILD_PROXY(equalizer_), static_cast<guint>(i)));
       if (band) {
-        const float frequency = static_cast<float>(kEqBandFrequencies[i]);
+        const float frequency = static_cast<float>(EqualizerConstants::kBandFrequencies[i]);
         const float bandwidth = frequency - static_cast<float>(last_band_frequency);
         last_band_frequency = static_cast<int>(frequency);
         gst_util_set_object_arg(G_OBJECT(band), "type", "peak");
@@ -1248,13 +1252,35 @@ void GstEnginePipeline::ElementRemovedCallback(GstBin *bin, GstBin *sub_bin, Gst
 
 }
 
-void GstEnginePipeline::SourceSetupCallback(GstElement *playbin, GstElement *source, gpointer self) {
+void GstEnginePipeline::PauseDecodebin3(GstElement *playbin) {
 
-  Q_UNUSED(playbin)
+  // uridecodebin3 starts the source before it sets decodebin3 to PAUSED.
+  // When the stream reaches decodebin3 before that, the elements decodebin3 adds for the stream only go to READY, so they discard the stream, and the pipeline never prerolls.
+  GstIterator *iterator = gst_bin_iterate_all_by_element_factory_name(GST_BIN(playbin), "decodebin3");
+  if (!iterator) return;
+
+  GValue value = G_VALUE_INIT;
+  if (gst_iterator_next(iterator, &value) == GST_ITERATOR_OK) {
+    GstElement *decodebin3 = GST_ELEMENT(g_value_get_object(&value));
+    GstObject *uridecodebin3 = gst_element_get_parent(decodebin3);
+    // The source for the next track is also set up while playing, or when the pipeline is stopped, the state is not changed then.
+    if (uridecodebin3 && GST_STATE(decodebin3) == GST_STATE_READY && GST_STATE_NEXT(uridecodebin3) == GST_STATE_PAUSED) {
+      gst_element_set_state(decodebin3, GST_STATE_PAUSED);
+    }
+    if (uridecodebin3) gst_object_unref(uridecodebin3);
+    g_value_unset(&value);
+  }
+  gst_iterator_free(iterator);
+
+}
+
+void GstEnginePipeline::SourceSetupCallback(GstElement *playbin, GstElement *source, gpointer self) {
 
   GstEnginePipeline *instance = reinterpret_cast<GstEnginePipeline*>(self);
 
   qLog(Debug) << "Pipeline" << instance->id() << "source-setup, source element is" << G_OBJECT_TYPE_NAME(source);
+
+  PauseDecodebin3(playbin);
 
   {
     QMutexLocker l(&instance->mutex_source_device_);
@@ -1523,6 +1549,49 @@ GstBuffer *ConvertSamplesToInt16(GstBuffer *buf, const int channels, const int r
 
 }
 
+// Mixes int16 samples with any number of channels down to interleaved stereo, which is what the analyzer reads, by using the average of all channels for both channels.
+// Returns a new buffer with matching duration, or nullptr if the buffer could not be mapped, is empty, or is too large for the int-based sizes.
+GstBuffer *MixInt16ToStereo(GstBuffer *buf, const int channels, const int rate) {
+
+  if (channels <= 0 || rate <= 0) {
+    return nullptr;
+  }
+
+  GstMapInfo map_info;
+  if (!gst_buffer_map(buf, &map_info, GST_MAP_READ)) {
+    return nullptr;
+  }
+
+  const gsize frames = (map_info.size / sizeof(int16_t)) / static_cast<gsize>(channels);
+  const gsize stereo_size = frames * 2 * sizeof(int16_t);
+  if (frames == 0 || stereo_size > static_cast<gsize>(std::numeric_limits<int>::max())) {
+    gst_buffer_unmap(buf, &map_info);
+    return nullptr;
+  }
+
+  int16_t *d = static_cast<int16_t*>(g_malloc(stereo_size));
+  for (gsize frame = 0; frame < frames; ++frame) {
+    int sum = 0;
+    for (int channel = 0; channel < channels; ++channel) {
+      // Read via memcpy rather than a typed reinterpret_cast: map_info.data is not guaranteed to be aligned to sizeof(int16_t).
+      int16_t sample_value = 0;
+      memcpy(&sample_value, map_info.data + (((frame * static_cast<gsize>(channels)) + static_cast<gsize>(channel)) * sizeof(int16_t)), sizeof(int16_t));
+      sum += sample_value;
+    }
+    const int16_t mixed_sample = static_cast<int16_t>(sum / channels);
+    d[frame * 2] = mixed_sample;
+    d[(frame * 2) + 1] = mixed_sample;
+  }
+
+  gst_buffer_unmap(buf, &map_info);
+
+  GstBuffer *stereo_buffer = gst_buffer_new_wrapped(d, stereo_size);
+  GST_BUFFER_DURATION(stereo_buffer) = GST_FRAMES_TO_CLOCK_TIME(static_cast<guint64>(frames), static_cast<guint64>(rate));
+
+  return stereo_buffer;
+
+}
+
 }  // namespace
 
 GstPadProbeReturn GstEnginePipeline::BufferProbeCallback(GstPad *pad, GstPadProbeInfo *info, gpointer self) {
@@ -1636,7 +1705,7 @@ GstPadProbeReturn GstEnginePipeline::BufferProbeCallback(GstPad *pad, GstPadProb
   else if (format.startsWith("F32LE"_L1)) {
     if (GstBuffer *converted_buffer = ConvertSamplesToInt16<float>(buf, channels, rate, [](const float sample) {
       // Clamp before casting - samples can exceed [-1.0, 1.0) (ReplayGain/intersample peaks, and this probe is pre-volume/pre-EQ), which would otherwise wrap on the int16 cast.
-      return static_cast<int16_t>(qBound(-32768.0F, sample * 32768.0F, 32767.0F));
+      return static_cast<int16_t>(std::clamp(sample * 32768.0F, -32768.0F, 32767.0F));
     })) {
       buf16 = converted_buffer;
       buf = buf16;
@@ -1647,7 +1716,7 @@ GstPadProbeReturn GstEnginePipeline::BufferProbeCallback(GstPad *pad, GstPadProb
   else if (format.startsWith("F64LE"_L1)) {
     if (GstBuffer *converted_buffer = ConvertSamplesToInt16<double>(buf, channels, rate, [](const double sample) {
       // Clamp before casting - samples can exceed [-1.0, 1.0) (ReplayGain/intersample peaks, and this probe is pre-volume/pre-EQ), which would otherwise wrap on the int16 cast.
-      return static_cast<int16_t>(qBound(-32768.0, sample * 32768.0, 32767.0));
+      return static_cast<int16_t>(std::clamp(sample * 32768.0, -32768.0, 32767.0));
     })) {
       buf16 = converted_buffer;
       buf = buf16;
@@ -1664,6 +1733,17 @@ GstPadProbeReturn GstEnginePipeline::BufferProbeCallback(GstPad *pad, GstPadProb
   {
     QMutexLocker l(&instance->mutex_buffer_consumers_);
     consumers = instance->buffer_consumers_;
+  }
+
+  // The analyzer reads interleaved stereo, so mono and surround sound is mixed down to stereo, otherwise the samples of the other channels would be read as later samples.
+  if (!consumers.isEmpty() && channels > 0 && channels != 2 && rate > 0 && analyzer_format.startsWith("S16LE"_L1)) {
+    if (GstBuffer *stereo_buffer = MixInt16ToStereo(buf, channels, rate)) {
+      if (buf16) {
+        gst_buffer_unref(buf16);
+      }
+      buf16 = stereo_buffer;
+      buf = buf16;
+    }
   }
 
   for (GstBufferConsumer *consumer : std::as_const(consumers)) {
@@ -1746,7 +1826,7 @@ void GstEnginePipeline::AboutToFinishCallback(GstPlayBin *playbin, gpointer self
   // SetNextUrl is self-guarding: it CASes next_uri_set_ false→true so only one of any concurrent about-to-finish / PrepareNextUrl callers wins.
   instance->SetNextUrl();
 
-  Q_EMIT instance->AboutToFinish();
+  Q_EMIT instance->AboutToFinish(instance->id());
 
 }
 
@@ -2419,6 +2499,7 @@ void GstEnginePipeline::FinishBuffering() {
 
 }
 
+// Returns this pipeline's state. May return GST_STATE_NULL if the state check timed out. The timeout value is a reasonable default.
 GstState GstEnginePipeline::state() const {
 
   // Return the cached state observed from GST_MESSAGE_STATE_CHANGED instead of calling the blocking gst_element_get_state(),
@@ -2430,6 +2511,7 @@ GstState GstEnginePipeline::state() const {
 
 }
 
+// Please note that this method (unlike GstEngine's.length()) is multiple-section media unaware.
 qint64 GstEnginePipeline::length() const {
 
   gint64 value = 0;
@@ -2439,6 +2521,7 @@ qint64 GstEnginePipeline::length() const {
 
 }
 
+// Please note that this method (unlike GstEngine's.position()) is multiple-section media unaware.
 qint64 GstEnginePipeline::position() const {
 
   if (pipeline_active_.load()) {
@@ -2474,6 +2557,7 @@ bool GstEnginePipeline::StateChangeInProgress() {
 
 }
 
+// A pause for buffering doesn't replace the request to play after a seek, buffering can finish and leave the request to the seek before the pause is applied.
 void GstEnginePipeline::SetStateAsync(const GstState state, const bool buffering_pause) {
 
   // Count the request as in progress before it is queued (this may run on a GStreamer streaming thread) so it stays visible until SetStateAsyncSlot() hands it off to a pending future.
@@ -2490,6 +2574,7 @@ void GstEnginePipeline::SetStateAsync(const GstState state, const bool buffering
 
 }
 
+// Handles a request queued by SetStateAsync(). Not a slot: SetStateAsync() posts it as a functor, so the call is checked at compile time instead of resolved by name at runtime.
 void GstEnginePipeline::SetStateAsyncSlot(const GstState state, const quint64 state_request_generation, const bool buffering_pause) {
 
   int queued_after = 0;
@@ -2602,6 +2687,7 @@ QFuture<GstStateChangeReturn> GstEnginePipeline::SetState(const GstState state) 
 
 }
 
+// Applies a state without counting as a newer request, so it does not invalidate async requests queued in the meantime (see SetState() and SetStateAsyncSlot()).
 QFuture<GstStateChangeReturn> GstEnginePipeline::ApplyState(const GstState requested_state, const bool buffering_pause) {
 
   // PLAYING is only applied after the pipeline prerolled, playback is then started like after the warm-up, which waits for buffering, and doesn't wait without the warm-up.
@@ -2760,6 +2846,7 @@ QFuture<GstStateChangeReturn> GstEnginePipeline::Play(const bool pause, const qu
 
 }
 
+// Playback is started, but waits for the pipeline to preroll, the seek to the offset or the audio device warm-up before going to PLAYING.
 bool GstEnginePipeline::play_pending() const {
 
   // The audio device warm-up starts playback when it elapses, or when buffering finished after it elapsed, so playback is pending while waiting for it, also when buffering.
@@ -2772,6 +2859,7 @@ bool GstEnginePipeline::play_pending() const {
 
 }
 
+// Paused while the pipeline is reset for a seek, the state is READY until it prerolled again, unpausing starts playback after the reset.
 bool GstEnginePipeline::paused_during_seek_reset() const {
 
   // A pause before or during the reset is the newest request, and playback is not pending, otherwise the pipeline is reported as playing.
@@ -2875,6 +2963,7 @@ void GstEnginePipeline::DeviceWarmupElapsed(const quint64 device_warmup_generati
 
 }
 
+// When the expected track changes are given, the seek is only applied when the pipeline is still at that track.
 bool GstEnginePipeline::Seek(const qint64 nanosec, const int expected_track_changes) {
 
   // This is the seek which starts playback after the warm-up, or a newer one.
@@ -3015,6 +3104,7 @@ void GstEnginePipeline::SeekIfNotReplaced(const qint64 nanosec, const int expect
 
 }
 
+// The pending seek is stored and taken with the track changes it's for, so it's not applied to another track when it's retried.
 void GstEnginePipeline::SetPendingSeek(const qint64 nanosec, const int expected_track_changes) {
 
   QMutexLocker l(&mutex_pending_seek_);
@@ -3025,6 +3115,7 @@ void GstEnginePipeline::SetPendingSeek(const qint64 nanosec, const int expected_
 
 }
 
+// Sets the pending seek, and requests the next uri to be reset when that is not requested yet, returns true when it is requested now.
 bool GstEnginePipeline::SetPendingSeekForNextUriReset(const qint64 nanosec, const int expected_track_changes) {
 
   // The seek and the request to reset the next uri are set together, so the pad callback, which can run on a streaming thread, doesn't take the seek in between, otherwise the reset finds no seek.
@@ -3039,12 +3130,13 @@ bool GstEnginePipeline::SetPendingSeekForNextUriReset(const qint64 nanosec, cons
 
 }
 
-qint64 GstEnginePipeline::TakePendingSeek(int *expected_track_changes, int *seek_generation, const bool keep_for_next_uri_reset) {
+// The seek is not taken while it waits for the next uri to be reset when keep_for_next_uri_reset is set.
+qint64 GstEnginePipeline::TakePendingSeek(int &expected_track_changes, int &seek_generation, const bool keep_for_next_uri_reset) {
 
   // The generation is taken with the seek, so a newer request to seek, which can be made on another thread right after this, replaces this seek.
   QMutexLocker l(&mutex_pending_seek_);
-  *seek_generation = seek_generation_.load();
-  *expected_track_changes = pending_seek_track_changes_;
+  seek_generation = seek_generation_.load();
+  expected_track_changes = pending_seek_track_changes_;
   if (pending_seek_nanosec_.load() == -1) return -1;
   // The reset is checked with the seek, it is requested with the seek, and one of the flags is set until the seek is taken after the reset.
   if (keep_for_next_uri_reset && (next_uri_need_reset_.load() || next_uri_reset_.load())) return -1;
@@ -3089,7 +3181,7 @@ void GstEnginePipeline::ProcessPendingSeek(const GstState state) {
     pending_seek_ready_previous_state_ = GST_STATE_NULL;
     int expected_track_changes = -1;
     int seek_generation = 0;
-    const qint64 pending_seek = TakePendingSeek(&expected_track_changes, &seek_generation);
+    const qint64 pending_seek = TakePendingSeek(expected_track_changes, seek_generation);
     // The flag is cleared after the seek is taken, so the pad callback doesn't take it in between.
     next_uri_reset_ = false;
     if (pending_seek != -1) {
@@ -3107,7 +3199,7 @@ void GstEnginePipeline::QueuePendingSeek() {
   // The seek which waits for the next uri to be reset is applied after the reset, like when a pad is added before READY was handled, otherwise the reset finds no seek, and the pipeline stays in READY.
   int expected_track_changes = -1;
   int seek_generation = 0;
-  const qint64 pending_seek = TakePendingSeek(&expected_track_changes, &seek_generation, true);
+  const qint64 pending_seek = TakePendingSeek(expected_track_changes, seek_generation, true);
   if (pending_seek != -1) {
     SeekAsync(pending_seek, expected_track_changes, seek_generation);
   }
@@ -3130,12 +3222,12 @@ double GstEnginePipeline::PercentToInternalVolume(const uint volume_percent) con
 uint GstEnginePipeline::InternalVolumeToPercent(const double volume_internal) const {
 
   if (!volume_exponential_) {
-    return static_cast<uint>(qBound(0L, lround(volume_internal / 0.01), 100L));
+    return static_cast<uint>(std::clamp(lround(volume_internal / 0.01), 0L, 100L));
   }
 
   // Inverse of PercentToInternalVolume: dB = 20*log10(gain), percent = 100 + dB/0.5.
   if (volume_internal <= 0.0) return 0;
-  return static_cast<uint>(qBound(0L, lround(100.0 + 40.0 * std::log10(volume_internal)), 100L));
+  return static_cast<uint>(std::clamp(lround(100.0 + 40.0 * std::log10(volume_internal)), 0L, 100L));
 
 }
 
@@ -3261,23 +3353,21 @@ void GstEnginePipeline::UpdateEqualizer() {
 
   // Update band gains
   for (int i = 0; i < kEqBandCount; ++i) {
-    float gain = eq_enabled_ ? static_cast<float>(eq_band_gains_.value(i)) : static_cast<float>(0.0);
-    if (gain < 0) {
-      gain *= 0.24F;
-    }
-    else {
-      gain *= 0.12F;
-    }
+    const double gain = eq_enabled_ ? EqualizerConstants::GainToDecibels(eq_band_gains_.value(i)) : 0.0;
 
     GstObject *band = GST_OBJECT(gst_child_proxy_get_child_by_index(GST_CHILD_PROXY(equalizer_), static_cast<guint>(i)));
     if (!band) continue;
-    g_object_set(G_OBJECT(band), "gain", static_cast<double>(gain), nullptr);
+    g_object_set(G_OBJECT(band), "gain", gain, nullptr);
     g_object_unref(G_OBJECT(band));
   }
 
   // Update preamp
-  float preamp = 1.0F;
-  if (eq_enabled_) preamp = static_cast<float>(eq_preamp_ + 100) * 0.01F;  // To scale from 0.0 to 2.0
+  // The preamp is in dB like the bands, from -24 dB to +12 dB, like the equalizer shows it, and converted to the volume.
+  double preamp = 1.0;
+  if (eq_enabled_) {
+    const double preamp_db = EqualizerConstants::GainToDecibels(eq_preamp_);
+    preamp = std::pow(10.0, preamp_db / 20.0);
+  }
 
   g_object_set(G_OBJECT(equalizer_preamp_), "volume", preamp, nullptr);
 
@@ -3448,6 +3538,7 @@ void GstEnginePipeline::FaderTimelineFinished() {
 
 }
 
+// Arms the timeout for the fade identified by fader_generation. Both are taken from the same critical section by the caller, so the interval always belongs to the fade the generation names.
 void GstEnginePipeline::StartFaderTimeout(const quint64 fader_generation, const qint64 interval_msec) {
 
   // A single-shot timer per schedule rather than one shared timer that is restarted, so the generation this timeout was armed for travels with the timeout itself.
@@ -3458,6 +3549,7 @@ void GstEnginePipeline::StartFaderTimeout(const quint64 fader_generation, const 
 
 }
 
+// Runs when a fade takes longer than expected. Not a slot: it is scheduled as a functor so each timeout carries the generation of the fade it was armed for (see StartFaderTimeout()).
 void GstEnginePipeline::FaderTimelineTimeout(const quint64 fader_generation) {
 
   SharedPtr<QTimeLine> fader;
@@ -3492,6 +3584,7 @@ void GstEnginePipeline::FaderTimelineTimeout(const quint64 fader_generation) {
 
 }
 
+// Clears the fading state on behalf of the fade identified by fader_generation, and does nothing if that fade has since been replaced.
 void GstEnginePipeline::ClearFaderState(const quint64 fader_generation) {
 
   bool use_fudge_timer = false;
@@ -3518,6 +3611,7 @@ void GstEnginePipeline::ClearFaderState(const quint64 fader_generation) {
 
 }
 
+// Runs once the fudge delay after a fade has elapsed, and emits FaderFinished() unless the fade it was armed for has since been replaced or torn down. Scheduled as a functor for the same reason as FaderTimelineTimeout().
 void GstEnginePipeline::FaderFudgeFinished(const quint64 fader_generation) {
 
   {
@@ -3535,6 +3629,7 @@ void GstEnginePipeline::FaderFudgeFinished(const quint64 fader_generation) {
 
 }
 
+// If this is set then it will be loaded automatically when playback finishes for gapless playback
 bool GstEnginePipeline::HasNextUrl() const {
 
   QMutexLocker l(&mutex_next_url_);
@@ -3579,14 +3674,17 @@ void GstEnginePipeline::SetNextUrl() {
 
   // Set the next uri. When the current song ends it will be played automatically and a STREAM_START message is send to the bus.
   // When the next uri is not playable an error message is send when the pipeline goes to PLAY (or PAUSE) state or immediately if it is currently in PLAY state.
+  // The uri is set without holding the lock for it, playbin3 sets up the source of the next uri right away when the current stream is about to finish, and the source setup takes the lock for the current URL, which is taken before the lock for the next URL elsewhere.
+  QByteArray next_gst_url;
   {
     QMutexLocker l(&mutex_next_url_);
-    // The transition happens when the current stream ends, so keep ignoring volume and mute changes until the next stream started.
-    // This is set before the next URL, since the stream start or an error for it can clear it as soon as it is set, which setting this after would undo.
-    gapless_transition_ = true;
-    qLog(Debug) << "Setting next URL to" << Utilities::UrlForLog(next_gst_url_);
-    g_object_set(G_OBJECT(pipeline_), "uri", next_gst_url_.constData(), nullptr);
+    next_gst_url = next_gst_url_;
   }
+  // The transition happens when the current stream ends, so keep ignoring volume and mute changes until the next stream started.
+  // This is set before the next URL, since the stream start or an error for it can clear it as soon as it is set, which setting this after would undo.
+  gapless_transition_ = true;
+  qLog(Debug) << "Setting next URL to" << Utilities::UrlForLog(next_gst_url);
+  g_object_set(G_OBJECT(pipeline_), "uri", next_gst_url.constData(), nullptr);
   about_to_finish_ = false;
 
 }
@@ -3598,6 +3696,7 @@ void GstEnginePipeline::SetSourceDevice(const QString &device) {
 
 }
 
+// GstBufferConsumers get fed audio data.  Thread-safe.
 void GstEnginePipeline::AddBufferConsumer(GstBufferConsumer *consumer) {
   QMutexLocker l(&mutex_buffer_consumers_);
   buffer_consumers_ << consumer;

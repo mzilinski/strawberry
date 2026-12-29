@@ -26,6 +26,7 @@
 #include <QObject>
 #include <QList>
 #include <QPixmap>
+#include <QFont>
 #include <QImage>
 #include <QPalette>
 #include <QColor>
@@ -63,22 +64,23 @@ class VolumeSlider : public SliderSlider {
   virtual void slotAnimTimer();
 
  private:
+  friend class VolumeSliderTest;
+
   static const int ANIM_INTERVAL = 18;
   static const int ANIM_MAX = 18;
 
-  // Units are eighths of a degree
   static const int WHEEL_ROTATION_PER_STEP = 30;
 
   VolumeSlider(const VolumeSlider&);
   VolumeSlider &operator=(const VolumeSlider&);
 
-  // The start and the end of the volume track in the widget, the artwork is scaled to the widget width.
   int trackLeft() const;
   int trackRight() const;
 
   void generateGradient(const int pixmap_width);
   QPixmap drawVolumePixmap(const int pixmap_width) const;
   void drawVolumeSliderHandle();
+  void UpdateVolumeFont();
 
   int wheel_accumulator_;
 
@@ -90,13 +92,14 @@ class VolumeSlider : public SliderSlider {
 
   QPixmap pixmap_inset_;
   QPixmap pixmap_gradient_;
-  // The mask for the gradient at the native artwork size, it's only loaded once, since the gradient is generated again when the widget is resized.
   const QImage gradient_mask_;
 
   QColor previous_theme_text_color_;
   QColor previous_theme_highlight_color_;
 
   QList<QPixmap> handle_pixmaps_;
+
+  QFont volume_font_;
 };
 
 #endif  // VOLUMESLIDER_H

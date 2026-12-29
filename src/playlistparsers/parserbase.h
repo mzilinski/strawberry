@@ -2,7 +2,7 @@
  * Strawberry Music Player
  * This file was part of Clementine.
  * Copyright 2010, David Sansome <me@davidsansome.com>
- * Copyright 2019-2021, Jonas Kvinge <jonas@jkvinge.net>
+ * Copyright 2019-2026, Jonas Kvinge <jonas@jkvinge.net>
  *
  * Strawberry is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -24,6 +24,8 @@
 
 #include "config.h"
 
+#include <atomic>
+
 #include <QtGlobal>
 #include <QObject>
 #include <QDir>
@@ -38,13 +40,13 @@
 
 class QIODevice;
 class CollectionBackendInterface;
-class TagReaderClient;
+class TaggerClient;
 
 class ParserBase : public QObject {
   Q_OBJECT
 
  public:
-  explicit ParserBase(const SharedPtr<TagReaderClient> tagreader_client, const SharedPtr<CollectionBackendInterface> collection_backend, QObject *parent = nullptr);
+  explicit ParserBase(const SharedPtr<TaggerClient> tagger_client, const SharedPtr<CollectionBackendInterface> collection_backend, QObject *parent = nullptr);
 
   class LoadResult {
    public:
@@ -61,34 +63,40 @@ class ParserBase : public QObject {
 
   virtual bool TryMagic(const QByteArray &data) const = 0;
 
-  // Loads all songs from playlist found at path 'playlist_path' in directory 'dir'.
-  // The 'device' argument is an opened and ready to read from representation of this playlist.
-  // This method might not return all the songs found in the playlist.
-  // Any playlist parser may decide to leave out some entries if it finds them incomplete or invalid.
-  // This means that the final resulting SongList should be considered valid (at least from the parser's point of view).
   virtual LoadResult Load(QIODevice *device, const QString &playlist_path = QLatin1String(""), const QDir &dir = QDir(), const bool collection_lookup = true) const = 0;
   virtual void Save(const QString &playlist_name, const SongList &songs, QIODevice *device, const QDir &dir = QDir(), const PlaylistSettings::PathType path_type = PlaylistSettings::PathType::Automatic) const = 0;
+
+  void set_base_url(const QUrl &base_url) { base_url_ = base_url; }
+
+  void Stop() { stopped_ = true; }
 
  Q_SIGNALS:
   void Error(const QString &error) const;
 
  protected:
-  // Loads a song.  If filename_or_url is a URL (with a scheme other than "file") then it is set on the song and the song marked as a stream.
-  // Also sets the song's metadata by searching in the Collection, or loading from the file as a fallback.
-  // This function should always be used when loading a playlist.
   Song LoadSong(const QString &filename_or_url, const qint64 beginning, const int track, const QDir &dir, const bool collection_lookup) const;
-  void LoadSong(const QString &filename_or_url, const qint64 beginning, const int track, const QDir &dir, Song *song, const bool collection_lookup) const;
+  Song LoadSongOrMissingFile(const QString &location, const int track, const QDir &dir, const bool collection_lookup) const;
+  void LoadSong(const QString &location, const qint64 beginning, const int track, const QDir &dir, Song &song, const bool collection_lookup) const;
 
-  // If the URL is a file:// URL then returns its path, absolute or relative to the directory depending on the path_type option.
-  // Otherwise, returns the URL as is. This function should always be used when saving a playlist.
-  // Songs of a CUE sheet share the media file, so the track number is saved in the playlist too, to find the song in the collection when loading, or 0 for other songs.
+  QString ResolveLocation(const QString &location) const;
+  static bool HasUrlScheme(const QString &location);
+  static bool IsUrl(const QString &location, const QDir &dir);
+  static QString AbsoluteFilename(const QString &filename, const QDir &dir);
+
   static int CueTrack(const Song &song) { return song.has_cue() && song.track() > 0 ? song.track() : 0; }
 
   static QString URLOrFilename(const QUrl &url, const QDir &dir, const PlaylistSettings::PathType path_type);
 
+  static bool HasLineBreak(const QString &text);
+  static QString WithoutLineBreaks(const QString &text);
+
  private:
-  const SharedPtr<TagReaderClient> tagreader_client_;
+  static QString LocalFilename(const QString &filename_or_url, const QDir &dir);
+
+  const SharedPtr<TaggerClient> tagger_client_;
   const SharedPtr<CollectionBackendInterface> collection_backend_;
+  QUrl base_url_;
+  std::atomic<bool> stopped_;
 };
 
 #endif  // PARSERBASE_H

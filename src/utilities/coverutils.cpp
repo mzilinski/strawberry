@@ -1,6 +1,6 @@
 /*
  * Strawberry Music Player
- * Copyright 2019-2023, Jonas Kvinge <jonas@jkvinge.net>
+ * Copyright 2019-2026, Jonas Kvinge <jonas@jkvinge.net>
  *
  * Strawberry is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -18,6 +18,7 @@
  */
 
 #include <QByteArray>
+#include <QByteArrayView>
 #include <QString>
 #include <QRegularExpression>
 #include <QUrl>
@@ -28,32 +29,41 @@
 
 #include "constants/filenameconstants.h"
 #include "core/logging.h"
-#include "core/standardpaths.h"
 #include "transliterate.h"
+#include "fileutils.h"
 #include "coverutils.h"
 
 using namespace Qt::Literals::StringLiterals;
 
-QByteArray CoverUtils::Sha1CoverHash(const QString &artist, const QString &album) {
+QByteArray CoverUtils::Sha1CoverHash(const QString &artist, const QString &album, const int disc) {
 
+  // The artist, album and disc are separated, otherwise artist "AB" with album "C" had the same hash as artist "A" with album "BC".
+  // The separator is a null character, which can't be in the tags.
   QCryptographicHash hash(QCryptographicHash::Sha1);
   hash.addData(artist.toLower().toUtf8());
+  hash.addData(QByteArrayView("\0", 1));
   hash.addData(album.toLower().toUtf8());
+  // The discs of an album can have different covers.
+  if (disc > 0) {
+    hash.addData(QByteArrayView("\0", 1));
+    hash.addData(QByteArray::number(disc));
+  }
 
   return hash.result();
 
 }
 
-QString CoverUtils::AlbumCoverFilename(QString artist, QString album, const QString &extension) {
+// Returns a filename of the artist and album, without path separators, and with only characters which are valid on FAT file systems.
+QString CoverUtils::AlbumCoverFilename(const QString &artist, const QString &album, const QString &extension) {
 
-  artist.remove(u'/').remove(u'\\');
-  album.remove(u'/').remove(u'\\');
-
-  QString filename = artist + QLatin1Char('-') + album;
-  filename = Utilities::Transliterate(filename.toLower());
-  filename = filename.replace(u' ', u'-')
+  static const QRegularExpression regex_invalid_fat_characters(QLatin1String(kInvalidFatCharactersRegex), QRegularExpression::CaseInsensitiveOption);
+  QString filename = Utilities::Transliterate(artist.toLower() + QLatin1Char('-') + album.toLower());
+  // The path separators are removed after transliterating, which can add them, like "1/2" for "½", so the filename is never in a subdirectory.
+  filename = filename.remove(u'/')
+               .remove(u'\\')
+               .replace(u' ', u'-')
                .replace("--"_L1, "-"_L1)
-               .remove(QRegularExpression(QLatin1String(kInvalidFatCharactersRegex), QRegularExpression::CaseInsensitiveOption))
+               .remove(regex_invalid_fat_characters)
                .simplified();
 
   if (!extension.isEmpty()) {
@@ -65,11 +75,7 @@ QString CoverUtils::AlbumCoverFilename(QString artist, QString album, const QStr
 
 }
 
-QString CoverUtils::CoverFilePath(const CoverOptions &options, const Song &song, const QString &album_dir, const QUrl &cover_url, const QString &extension) {
-  return CoverFilePath(options, song.source(), song.effective_albumartist(), song.album(), song.album_id(), album_dir, cover_url, extension);
-}
-
-QString CoverUtils::CoverFilePath(const CoverOptions &options, const Song::Source source, const QString &artist, const QString &album, const QString &album_id, const QString &album_dir, const QUrl &cover_url, const QString &extension) {
+QString CoverUtils::CoverFilePath(const CoverOptions &options, const Song::Source source, const QString &artist, const QString &album, const int disc, const QString &album_id, const QString &album_dir, const QUrl &cover_url, const QString &extension) {
 
   QString path;
   if (source == Song::Source::Collection && options.cover_type == CoverOptions::CoverType::Album && !album_dir.isEmpty()) {
@@ -86,7 +92,7 @@ QString CoverUtils::CoverFilePath(const CoverOptions &options, const Song::Sourc
   QDir dir;
   if (!QFileInfo::exists(path) && !dir.mkpath(path)) {
     qLog(Error) << "Unable to create directory" << path;
-    path = StandardPaths::WritableLocation(StandardPaths::StandardLocation::TempLocation);
+    return QString();
   }
 
   QString filename;
@@ -95,20 +101,29 @@ QString CoverUtils::CoverFilePath(const CoverOptions &options, const Song::Sourc
       options.cover_filename == CoverOptions::CoverFilename::Pattern &&
       !options.cover_pattern.isEmpty()) {
     filename = CoverFilenameFromVariable(options, artist, album);
-    filename.remove(QRegularExpression(QLatin1String(kInvalidFatCharactersRegex), QRegularExpression::CaseInsensitiveOption)).remove(u'/').remove(u'\\');
+    filename = Utilities::Transliterate(filename);
+    static const QRegularExpression regex_invalid_fat_characters(QLatin1String(kInvalidFatCharactersRegex), QRegularExpression::CaseInsensitiveOption);
+    filename.remove(regex_invalid_fat_characters).remove(u'/').remove(u'\\');
     if (options.cover_lowercase) filename = filename.toLower();
     if (options.cover_replace_spaces) {
       static const QRegularExpression regex_whitespaces(u"\\s"_s);
       filename.replace(regex_whitespaces, u"-"_s);
     }
-    if (!extension.isEmpty()) {
+    // Leading dots and spaces are removed like for the song filenames, a filename starting with a dot is a hidden file, which the collection scan doesn't find.
+    filename = Utilities::RemoveInvalidFilenamePrefix(filename);
+    // When nothing but separators is left, like "-" for "%albumartist-%album", the filename would be the same for other albums, so the filename from the source is used instead, also for the names reserved on Windows.
+    static const QRegularExpression regex_separators_only(u"^[\\s\\-_.]*\\z"_s);
+    if (regex_separators_only.match(filename).hasMatch() || Utilities::IsWindowsReservedFilename(filename)) {
+      filename.clear();
+    }
+    else if (!extension.isEmpty()) {
       filename.append(u'.');
       filename.append(extension);
     }
   }
 
   if (filename.isEmpty()) {
-    filename = CoverFilenameFromSource(source, cover_url, artist, album, album_id, extension);
+    filename = CoverFilenameFromSource(source, cover_url, artist, album, disc, album_id, extension);
   }
 
   QString filepath(path + QLatin1Char('/') + filename);
@@ -117,6 +132,7 @@ QString CoverUtils::CoverFilePath(const CoverOptions &options, const Song::Sourc
 
 }
 
+// Returns the ID unchanged if it is safe to use in a filename, otherwise a hash of it, for IDs from streaming servers.
 QString CoverUtils::FilenameFromId(const QString &id) {
 
   if (id.isEmpty()) return id;
@@ -128,17 +144,16 @@ QString CoverUtils::FilenameFromId(const QString &id) {
   // The ID comes from the server, so only use it as it is when it can't contain path separators or start with a dot, which could write outside the cache directory.
   // \z instead of $, since $ also matches before a newline at the end.
   static const QRegularExpression regex_id(u"^[A-Za-z0-9_\\-][A-Za-z0-9_.\\-]*\\z"_s);
-  // Windows reserves device names, also with an extension, and removes trailing dots, so such IDs can't be used as filenames there either.
+  // Windows reserves device names, and removes trailing dots, so such IDs can't be used as filenames there either.
   // They are hashed on all platforms, so the filenames are the same everywhere.
-  static const QRegularExpression regex_reserved(u"^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\\..*)?\\z"_s, QRegularExpression::CaseInsensitiveOption);
-  if (id.length() <= kMaxIdLength && regex_id.match(id).hasMatch() && !id.endsWith(u'.') && !regex_reserved.match(id).hasMatch()) return id;
+  if (id.length() <= kMaxIdLength && regex_id.match(id).hasMatch() && !id.endsWith(u'.') && !Utilities::IsWindowsReservedFilename(id)) return id;
 
   // Prefixed with a character that is not allowed in the IDs used as they are, so a hash can't be the same as another ID.
   return u"+"_s + QString::fromLatin1(QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Sha1).toHex());
 
 }
 
-QString CoverUtils::CoverFilenameFromSource(const Song::Source source, const QUrl &cover_url, const QString &artist, const QString &album, const QString &album_id_in, const QString &extension) {
+QString CoverUtils::CoverFilenameFromSource(const Song::Source source, const QUrl &cover_url, const QString &artist, const QString &album, const int disc, const QString &album_id_in, const QString &extension) {
 
   // The album ID and the cover URL come from the server.
   const QString album_id = FilenameFromId(album_id_in);
@@ -184,7 +199,7 @@ QString CoverUtils::CoverFilenameFromSource(const Song::Source source, const QUr
     case Song::Source::RadioParadise:
     case Song::Source::RadioBrowser:
     case Song::Source::Unknown:
-      filename = QString::fromLatin1(Sha1CoverHash(artist, album).toHex());
+      filename = QString::fromLatin1(Sha1CoverHash(artist, album, disc).toHex());
       break;
   }
 
@@ -197,18 +212,25 @@ QString CoverUtils::CoverFilenameFromSource(const Song::Source source, const QUr
 
 }
 
-QString CoverUtils::CoverFilenameFromVariable(const CoverOptions &options, const QString &artist, QString album, const QString &extension) {
+// Returns the cover pattern with the variables replaced, CoverFilePath() makes a filename of it, and adds the extension.
+QString CoverUtils::CoverFilenameFromVariable(const CoverOptions &options, const QString &artist, QString album) {
 
   album = Song::AlbumRemoveDisc(album);
 
-  QString filename(options.cover_pattern);
-  filename.replace("%albumartist"_L1, artist);
-  filename.replace("%artist"_L1, artist);
-  filename.replace("%album"_L1, album);
-  if (!extension.isEmpty()) {
-    filename.append(u'.');
-    filename.append(extension);
+  // The variables are replaced in one pass, so variable names in the tags, like an artist named "%album", are not replaced too.
+  // "%albumartist" is matched before "%album", since it starts with it.
+  static const QRegularExpression regex_variables(u"%(albumartist|artist|album)"_s);
+  QString filename;
+  qsizetype position = 0;
+  QRegularExpressionMatchIterator it = regex_variables.globalMatch(options.cover_pattern);
+  while (it.hasNext()) {
+    const QRegularExpressionMatch match = it.next();
+    filename.append(QStringView(options.cover_pattern).mid(position, match.capturedStart() - position));
+    filename.append(match.capturedView(1) == "album"_L1 ? album : artist);
+    position = match.capturedEnd();
   }
+  filename.append(QStringView(options.cover_pattern).mid(position));
+
   return filename;
 
 }

@@ -48,7 +48,7 @@ class QMouseEvent;
 class QContextMenuEvent;
 
 class TaskManager;
-class TagReaderClient;
+class TaggerClient;
 class DeviceManager;
 class DeviceProperties;
 class CollectionDirectoryModel;
@@ -80,29 +80,31 @@ class DeviceView : public AutoExpandingTreeView {
   };
   using StorageSongsList = QList<StorageSongs>;
 
-  // Adds the songs to the songs of the storage in the list, there's one entry for each storage.
-  static void AddStorageSongs(StorageSongsList *storage_songs_list, const SharedPtr<MusicStorage> &storage, const SongList &songs);
+  struct DeviceSongs {
+    QModelIndex device_index;
+    SongList songs;
+  };
+  using DeviceSongsList = QList<DeviceSongs>;
+
+  static DeviceSongsList GetDeviceSongs(const MergedProxyModel *merged_model, const QModelIndexList &merged_indexes);
+
+  static void AddStorageSongs(StorageSongsList &storage_songs_list, const SharedPtr<MusicStorage> &storage, const SongList &songs);
 
   void Init(const SharedPtr<TaskManager> task_manager,
-            const SharedPtr<TagReaderClient> tagreader_client,
+            const SharedPtr<TaggerClient> tagger_client,
             const SharedPtr<DeviceManager> device_manager,
             CollectionDirectoryModel *collection_directory_model);
-
-  // AutoExpandingTreeView
-  bool CanRecursivelyExpand(const QModelIndex &idx) const override;
 
  protected:
   void contextMenuEvent(QContextMenuEvent *e) override;
   void mouseDoubleClickEvent(QMouseEvent *e) override;
 
  private Q_SLOTS:
-  // Device menu actions
   void Connect();
   void Unmount();
   void Forget();
   void Properties();
 
-  // Collection menu actions
   void Load();
   void AddToPlaylist();
   void OpenInNewPlaylist();
@@ -123,7 +125,7 @@ class DeviceView : public AutoExpandingTreeView {
 
  private:
   SharedPtr<TaskManager> task_manager_;
-  SharedPtr<TagReaderClient> tagreader_client_;
+  SharedPtr<TaggerClient> tagger_client_;
   SharedPtr<DeviceManager> device_manager_;
   MergedProxyModel *merged_model_;
   QSortFilterProxyModel *sort_model_;

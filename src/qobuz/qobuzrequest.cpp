@@ -45,6 +45,7 @@
 #include "core/networkaccessmanager.h"
 #include "constants/timeconstants.h"
 #include "utilities/imageutils.h"
+#include "utilities/mimeutils.h"
 #include "utilities/strutils.h"
 #include "utilities/coverutils.h"
 #include "qobuzservice.h"
@@ -345,9 +346,23 @@ void QobuzRequest::ArtistsSearch() {
 
 }
 
+// Returns the limit for the page of the search at the offset, 0 for no limit, or -1 when the search limit is reached.
+int QobuzRequest::SearchRequestLimit(const int search_limit, const int offset) {
+
+  if (search_limit <= 0) return 0;
+  if (offset >= search_limit) return -1;
+
+  return search_limit - offset;
+
+}
+
 void QobuzRequest::AddArtistsSearchRequest(const int offset) {
 
-  AddArtistsRequest(offset, service_->artistssearchlimit());
+  // The next pages are only requested for the rest of the search limit, the service can return less than requested in a page.
+  const int limit = SearchRequestLimit(service_->artistssearchlimit(), offset);
+  if (limit < 0) return;
+
+  AddArtistsRequest(offset, limit);
 
 }
 
@@ -361,7 +376,10 @@ void QobuzRequest::AlbumsSearch() {
 
 void QobuzRequest::AddAlbumsSearchRequest(const int offset) {
 
-  AddAlbumsRequest(offset, service_->albumssearchlimit());
+  const int limit = SearchRequestLimit(service_->albumssearchlimit(), offset);
+  if (limit < 0) return;
+
+  AddAlbumsRequest(offset, limit);
 
 }
 
@@ -375,7 +393,10 @@ void QobuzRequest::SongsSearch() {
 
 void QobuzRequest::AddSongsSearchRequest(const int offset) {
 
-  AddSongsRequest(offset, service_->songssearchlimit());
+  const int limit = SearchRequestLimit(service_->songssearchlimit(), offset);
+  if (limit < 0) return;
+
+  AddSongsRequest(offset, limit);
 
 }
 
@@ -1362,7 +1383,7 @@ void QobuzRequest::AddAlbumCoverRequest(const Song &song) {
 
   AlbumCoverRequest request;
   request.url = cover_url;
-  request.filename = CoverUtils::CoverFilePath(CoverOptions(), song.source(), song.effective_albumartist(), song.effective_album(), song.album_id(), QString(), cover_url);
+  request.filename = CoverUtils::CoverFilePath(CoverOptions(), song.source(), song.effective_albumartist(), song.effective_album(), song.disc(), song.album_id(), QString(), cover_url);
   if (request.filename.isEmpty()) return;
 
   album_covers_requests_sent_.insert(cover_url, song.song_id());
@@ -1427,11 +1448,8 @@ void QobuzRequest::AlbumCoverReceived(QNetworkReply *reply, const QUrl &cover_ur
     return;
   }
 
-  QString mimetype = reply->header(QNetworkRequest::ContentTypeHeader).toString();
-  if (mimetype.contains(u';')) {
-    mimetype = mimetype.left(mimetype.indexOf(u';'));
-  }
-  if (!ImageUtils::SupportedImageMimeTypes().contains(mimetype, Qt::CaseInsensitive) && !ImageUtils::SupportedImageFormats().contains(mimetype, Qt::CaseInsensitive)) {
+  const QString mimetype = Utilities::MimeTypeFromContentType(reply->header(QNetworkRequest::ContentTypeHeader).toString());
+  if (!ImageUtils::IsSupportedImageType(mimetype)) {
     Warn(QStringLiteral("Unsupported mimetype for image reader %1 for %2").arg(mimetype, cover_url.toString()));
     if (album_covers_requests_sent_.contains(cover_url)) album_covers_requests_sent_.remove(cover_url);
     return;

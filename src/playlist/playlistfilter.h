@@ -2,7 +2,7 @@
  * Strawberry Music Player
  * This file was part of Clementine.
  * Copyright 2012, David Sansome <me@davidsansome.com>
- * Copyright 2018-2024, Jonas Kvinge <jonas@jkvinge.net>
+ * Copyright 2018-2026, Jonas Kvinge <jonas@jkvinge.net>
  *
  * Strawberry is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -37,15 +37,16 @@ class PlaylistFilter : public QSortFilterProxyModel {
   explicit PlaylistFilter(QObject *parent = nullptr);
   ~PlaylistFilter() override;
 
-  // QAbstractItemModel
   void sort(const int column, const Qt::SortOrder order = Qt::AscendingOrder) override;
 
-  // QSortFilterProxyModel
-  // public so Playlist::NextVirtualIndex and friends can get at it
   bool filterAcceptsRow(const int source_row, const QModelIndex &source_parent) const override;
 
   void SetFilterString(const QString &filter_string);
   QString filter_string() const { return filter_string_; }
+
+ private:
+  void BeginRowsFilterChange();
+  void EndRowsFilterChange();
 
  private:
   QScopedPointer<FilterTree> filter_tree_;

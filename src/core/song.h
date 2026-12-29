@@ -84,12 +84,11 @@ class Song {
   static const int kSourceCount = 16;
   static_assert(static_cast<int>(Source::Jellyfin) < kSourceCount, "kSourceCount must exceed the largest Song::Source value");
 
-  // Where the lyrics are stored, the values are stored in the database.
   enum class StorageType {
-    None = 0,      // No lyrics stored.
-    Database = 1,  // Only in the database.
-    Tag = 2,       // In the tags of the media file.
-    File = 3       // In an LRC file next to the media file, only for synchronized lyrics.
+    None = 0,
+    Database = 1,
+    Tag = 2,
+    File = 3
   };
 
   enum class FileType {
@@ -117,9 +116,14 @@ class Song {
     IT = 21,
     SPC = 22,
     VGM = 23,
-    ALAC = 24, // MP4, with ALAC codec
+    ALAC = 24,
     CDDA = 90,
     Stream = 91
+  };
+
+  enum class HtmlEscape {
+    No,
+    Yes,
   };
 
   static const QStringList kColumns;
@@ -128,14 +132,6 @@ class Song {
   static const QString kRowIdColumnSpec;
   static const QString kBindSpec;
   static const QString kUpdateSpec;
-
-  static const QStringList kTextSearchColumns;
-  static const QStringList kIntSearchColumns;
-  static const QStringList kUIntSearchColumns;
-  static const QStringList kInt64SearchColumns;
-  static const QStringList kFloatSearchColumns;
-  static const QStringList kNumericalSearchColumns;
-  static const QStringList kSearchColumns;
 
   using RegularExpressionList = QList<QRegularExpression>;
   static const RegularExpressionList kAlbumDisc;
@@ -157,7 +153,6 @@ class Song {
   bool operator!=(const Song &other) const;
   Song &operator=(const Song &other);
 
-  // Simple accessors
   int id() const;
   bool is_valid() const;
 
@@ -251,33 +246,9 @@ class Song {
 
   std::optional<double> ebur128_integrated_loudness_lufs() const;
   std::optional<double> ebur128_loudness_range_lu() const;
+  bool ebur128_analysis_failed() const;
 
   int id3v2_version() const;
-
-  QString *mutable_title();
-  QString *mutable_album();
-  QString *mutable_artist();
-  QString *mutable_albumartist();
-  QString *mutable_genre();
-  QString *mutable_composer();
-  QString *mutable_performer();
-  QString *mutable_grouping();
-  QString *mutable_comment();
-  QString *mutable_lyrics();
-  QString *mutable_synced_lyrics();
-  QString *mutable_acoustid_id();
-  QString *mutable_acoustid_fingerprint();
-  QString *mutable_musicbrainz_album_artist_id();
-  QString *mutable_musicbrainz_artist_id();
-  QString *mutable_musicbrainz_original_artist_id();
-  QString *mutable_musicbrainz_album_id();
-  QString *mutable_musicbrainz_original_album_id();
-  QString *mutable_musicbrainz_recording_id();
-  QString *mutable_musicbrainz_track_id();
-  QString *mutable_musicbrainz_disc_id();
-  QString *mutable_musicbrainz_release_group_id();
-  QString *mutable_musicbrainz_work_id();
-  QString *mutable_edition();
 
   bool init_from_file() const;
 
@@ -285,7 +256,6 @@ class Song {
   const QString &edition() const;
   const QString &album_quality() const;
 
-  // Setters
   void set_id(const int id);
   void set_valid(const bool v);
 
@@ -378,6 +348,7 @@ class Song {
 
   void set_ebur128_integrated_loudness_lufs(const std::optional<double> v);
   void set_ebur128_loudness_range_lu(const std::optional<double> v);
+  void set_ebur128_analysis_failed(const bool v);
 
   void set_id3v2_version(const int v);
 
@@ -423,7 +394,6 @@ class Song {
   void set_initial_key(const TagLib::String &v);
 
   const QUrl &effective_url() const;
-  // The URL to show or share, the stream URL of a streaming service can expire and contain credentials.
   QUrl display_url() const;
   const QString &effective_titlesort() const;
   const QString &effective_albumartist() const;
@@ -483,7 +453,6 @@ class Song {
   static int ColumnIndex(const QString &field);
   static QString JoinSpec(const QString &table);
 
-  // Pretty accessors
   QString PrettyTitle() const;
   QString PrettyTitleWithArtist() const;
   QString PrettyLength() const;
@@ -491,8 +460,6 @@ class Song {
   QString PrettyOriginalYear() const;
 
   QString TitleWithCompilationArtist() const;
-
-  QString SampleRateBitDepthToText() const;
 
   static QString Ebur128LoudnessLUFSToText(const std::optional<double> v);
   QString Ebur128LoudnessLUFSToText() const;
@@ -504,8 +471,8 @@ class Song {
 
   bool IsEditable() const;
 
-  // Comparison functions
   bool IsFileInfoEqual(const Song &other) const;
+  bool IsStoredFileInfoEqual(const Song &stored_song) const;
   bool IsMetadataEqual(const Song &other) const;
   bool IsPlayStatisticsEqual(const Song &other) const;
   bool IsRatingEqual(const Song &other) const;
@@ -521,6 +488,8 @@ class Song {
   bool IsEqual(const Song &other) const;
 
   bool IsOnSameAlbum(const Song &other) const;
+  bool IsOnSameDisc(const Song &other) const;
+  static bool HasSimilarMetadata(const Song &song);
   bool IsSimilar(const Song &other) const;
 
   static Source SourceFromURL(const QUrl &url);
@@ -531,7 +500,6 @@ class Song {
   static QString DomainForSource(const Source source);
   static QString TextForFiletype(const FileType filetype);
   static QString ExtensionForFiletype(const FileType filetype);
-  // The file extensions which FiletypeByExtension() recognises as the file type.
   static QStringList ExtensionsForFiletype(const FileType filetype);
   static QIcon IconForFiletype(const FileType filetype);
 
@@ -544,18 +512,14 @@ class Song {
 
   QString ShareURL() const;
 
-  bool IsFileLossless() const;
   static FileType FiletypeByMimetype(const QString &mimetype);
   static FileType FiletypeByDescription(const QString &text);
   static FileType FiletypeByExtension(const QString &ext);
   static bool IsLinkedCollectionSource(const Source source);
   static QString ImageCacheDir(const Source source);
 
-  // Sort songs alphabetically using their pretty title
-  static bool CompareSongsName(const Song &song1, const Song &song2);
-  static void SortSongsListAlphabetically(QList<Song> *songs);
+  static StorageType StorageTypeFromInt(const int value);
 
-  // Constructors
   void Init(const QString &title, const QString &artist, const QString &album, const qint64 length_nanosec);
   void Init(const QString &title, const QString &artist, const QString &album, const qint64 beginning, const qint64 end);
   void InitFromQuery(const QSqlRecord &r, const bool reliable_metadata, const int col = 0);
@@ -575,29 +539,19 @@ class Song {
   void ToMTP(LIBMTP_track_struct *track) const;
 #endif
 
-  // Save
   void BindToQuery(SqlQuery *query) const;
 #ifdef HAVE_MPRIS2
-  void ToXesam(QVariantMap *map) const;
+  void ToXesam(QVariantMap &map) const;
 #endif
 
-  // Returns true if only minor fields changed, and false if a major field (title, artist or album) was updated from the engine metadata.
-  // Note the inverted polarity: true does NOT mean "merged successfully".
   bool MergeFromEngineMetadata(const EngineMetadata &engine_metadata);
 
-  // Copies important statistics from the other song to this one, overwriting any data that already exists.
-  // Useful when you want updated tags from disk but you want to keep user stats.
   void MergeUserSetData(const Song &other, const bool merge_playcount, const bool merge_rating);
 
-  // Copies the user set data which was changed in current_song since previous_song from current_song to this one.
-  // Useful when this song was made from previous_song, and the song was changed to current_song in the meantime, so those changes are not reverted.
   void MergeUserSetDataChangedSince(const Song &previous_song, const Song &current_song);
 
-  // Returns the song with the fields which were edited in the edit tag dialog, the other fields are kept, since they can be the metadata of what is playing on a stream now, or changed while the dialog was open.
   static Song SongWithEditedFields(const Song &original_song, const Song &edited_song, Song song);
 
-  // Two songs that are on the same album will have the same AlbumKey.
-  // It is more efficient to use IsOnSameAlbum, but this function can be used when you need to hash the key to do fast lookups.
   QString AlbumKey() const;
   QString GroupingKey() const;
 
@@ -605,9 +559,11 @@ class Song {
   static QString StripRegexList(QString str, const RegularExpressionList &regex_list);
   static bool AlbumContainsDisc(const QString &album);
   static QString AlbumRemoveDisc(const QString &album);
-  static QString AlbumRemoveMisc(const QString &album);
   static QString AlbumRemoveDiscMisc(const QString &album);
   static QString TitleRemoveMisc(const QString &title);
+
+  QString ReplaceMessage(const QString &message, const QString &newline, const HtmlEscape html_escape = HtmlEscape::No) const;
+  QString ReplaceVariable(const QString &variable, const QString &newline, const HtmlEscape html_escape = HtmlEscape::No) const;
 
   static QString GetNameForNewPlaylist(const QList<Song> &songs);
 
@@ -630,7 +586,6 @@ Q_DECLARE_METATYPE(Song::Source)
 Q_DECLARE_METATYPE(Song::FileType)
 
 size_t qHash(const Song &song);
-// Hash function using field checked in IsSimilar function
 size_t HashSimilar(const Song &song);
 
 #endif  // SONG_H

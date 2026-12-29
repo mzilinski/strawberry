@@ -2,6 +2,7 @@
    Strawberry Music Player
    This file was part of Clementine.
    Copyright 2010, David Sansome <me@davidsansome.com>
+   Copyright 2018-2026, Jonas Kvinge <jonas@jkvinge.net>
 
    Strawberry is free software: you can redistribute it and/or modify
    it under the terms of the GNU General Public License as published by
@@ -42,7 +43,8 @@
 #include "turbineanalyzer.h"
 #include "sonogramanalyzer.h"
 #include "waverubberanalyzer.h"
-#include "rainbowanalyzer.h"
+#include "rainbowdashanalyzer.h"
+#include "nyancatanalyzer.h"
 
 #include "includes/shared_ptr.h"
 #include "core/logging.h"
@@ -142,6 +144,7 @@ void AnalyzerContainer::DisableAnalyzer() {
 
 }
 
+// Returns false when the analyzer couldn't be created, the current analyzer is kept then.
 bool AnalyzerContainer::ChangeAnalyzer(const int id) {
 
   QObject *instance = analyzer_types_.at(id)->newInstance(Q_ARG(QWidget*, this));
@@ -186,6 +189,11 @@ void AnalyzerContainer::Load() {
   QString type = s.value(kSettingsType, u"BlockAnalyzer"_s).toString();
   current_framerate_ = s.value(kSettingsFramerate, kMediumFramerate).toInt();
   s.endGroup();
+
+  // A framerate which isn't in the menu, like from an edited or damaged settings file, gives a timer interval of 0 or below, so the analyzer was drawn all the time or never, and no framerate was checked in the menu.
+  if (!framerate_list_.contains(current_framerate_)) {
+    current_framerate_ = kMediumFramerate;
+  }
 
   // Analyzer
   if (type.isEmpty()) {

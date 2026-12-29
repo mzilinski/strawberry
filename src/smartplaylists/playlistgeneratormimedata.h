@@ -32,6 +32,8 @@ class PlaylistGeneratorMimeData : public MimeData {
  public:
   explicit PlaylistGeneratorMimeData(PlaylistGeneratorPtr generator, QObject *parent = nullptr);
 
+  static constexpr char kMimeType[] = "application/x-strawberry-smart-playlist-generator";
+
   PlaylistGeneratorPtr generator_;
 };
 

@@ -46,6 +46,7 @@
 #include "core/logging.h"
 #include "core/signalchecker.h"
 #include "engine/gstpadutils.h"
+#include "engine/gstthreadtaskpool.h"
 
 #include "ebur128analysis.h"
 
@@ -480,6 +481,8 @@ std::optional<EBUR128Measures> EBUR128AnalysisImpl::Compute(const Song &song) {
 
   // Connect signals
   GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(pipeline));
+  // The songs are analyzed in the collection watcher thread, which has the idle priority, so with older GLib the streaming threads need their own threads.
+  gst_bus_set_sync_handler(bus, GstBackgroundTaskPoolBusSyncHandler, nullptr, nullptr);
   CHECKED_GCONNECT(decode, "pad-added", &NewPadCallback, &impl);
 
   // Play only the specified song!
@@ -552,6 +555,10 @@ std::optional<EBUR128Measures> EBUR128AnalysisImpl::Compute(const Song &song) {
 
 }  // namespace
 
+// Performs an EBU R 128 analysis on the given song.
+// Returns `std::nullopt` if the analysis fails.
+//
+// This method is blocking, so you want to call it in another thread.
 std::optional<EBUR128Measures> EBUR128Analysis::Compute(const Song &song) {
 
   Q_ASSERT(QThread::currentThread() != qApp->thread());

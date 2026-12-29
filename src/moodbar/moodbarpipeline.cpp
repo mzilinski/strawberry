@@ -40,6 +40,8 @@
 #include "core/logging.h"
 #include "core/signalchecker.h"
 #include "engine/gstpadutils.h"
+#include "engine/gstiopriority.h"
+#include "engine/gstthreadtaskpool.h"
 #include "utilities/threadutils.h"
 #include "moodbar/moodbarbuilder.h"
 #ifdef HAVE_GSTFASTSPECTRUM
@@ -64,6 +66,8 @@ MoodbarPipeline::MoodbarPipeline(const QUrl &url, QObject *parent)
       error_received_(false),
       finished_(false) {}
 
+// Calls the callback once in the thread of the context object when the pipeline finished, also when it finished already.
+// Connecting to Finished directly misses the signal when the pipeline finished before connecting.
 void MoodbarPipeline::NotifyFinished(QObject *context, const std::function<void()> &callback) {
 
   // The callback is only called once, it can be called both by the signal and below when the pipeline finished while connecting.
@@ -263,6 +267,12 @@ GstBusSyncReply MoodbarPipeline::BusCallbackSync(GstBus *bus, GstMessage *messag
 
   Q_UNUSED(bus)
 
+  // The pipeline is started from a thread with the idle priority, so with older GLib its streaming threads need their own threads.
+  GstSetBackgroundTaskPool(message);
+
+  // The streaming threads read the file, so they get the idle I/O priority like the thread of the pipeline, also when the pipeline is not running anymore, so it's reset when they leave.
+  GstSetStreamingThreadIOPriority(message, Utilities::IoPriority::IOPRIO_CLASS_IDLE);
+
   MoodbarPipeline *instance = reinterpret_cast<MoodbarPipeline*>(self);
 
   // Errors are remembered before checking if the pipeline is running, the end of the stream can stop the pipeline in another thread just before the error arrives.
@@ -361,7 +371,8 @@ void MoodbarPipeline::Cleanup() {
   if (pipeline_) {
     GstBus *bus = gst_pipeline_get_bus(GST_PIPELINE(pipeline_));
     if (bus) {
-      gst_bus_set_sync_handler(bus, nullptr, nullptr, nullptr);
+      // The streaming threads leave when the pipeline is stopped below, so the handler for the I/O priority is kept, the threads go back to the thread pool, which playback also uses.
+      gst_bus_set_sync_handler(bus, GstStreamingThreadIOPriorityBusSyncHandler, GINT_TO_POINTER(static_cast<int>(Utilities::IoPriority::IOPRIO_CLASS_IDLE)), nullptr);
       gst_object_unref(bus);
     }
 

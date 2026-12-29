@@ -64,6 +64,8 @@ class SpotifyService : public StreamingService {
 
   static bool HasCompiledCredentials();
 
+  static void SaveSessionApiCredentialsHash();
+
   void Exit() override;
   void ReloadSettings() override;
 

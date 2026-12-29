@@ -1,7 +1,7 @@
 /*
    This file was part of Clementine.
    Copyright 2010, David Sansome <me@davidsansome.com>
-   Copyright 2018-2021, Jonas Kvinge <jonas@jkvinge.net>
+   Copyright 2018-2026, Jonas Kvinge <jonas@jkvinge.net>
 
    Strawberry is free software: you can redistribute it and/or modify
    it under the terms of the GNU General Public License as published by
@@ -74,6 +74,7 @@ void LoginStateWidget::SetAccountTypeVisible(const bool visible) {
   ui_->account_type->setVisible(visible);
 }
 
+// Changes the "You are logged in/out" label, shows/hides any QGroupBoxes added with AddCredentialGroup.
 void LoginStateWidget::SetLoggedIn(const State state, const QString &account_name) {
 
   State last_state = state_;
@@ -84,7 +85,7 @@ void LoginStateWidget::SetLoggedIn(const State state, const QString &account_nam
   ui_->busy->setVisible(state == State::LoginInProgress);
 
   if (account_name.isEmpty()) ui_->signed_in_label->setText(u"<b>"_s + tr("You are signed in.") + u"</b>"_s);
-  else ui_->signed_in_label->setText(tr("You are signed in as %1.").arg(u"<b>"_s + account_name + u"</b>"_s));
+  else ui_->signed_in_label->setText(tr("You are signed in as %1.").arg(u"<b>"_s + account_name.toHtmlEscaped() + u"</b>"_s));
 
   for (QWidget *widget : std::as_const(credential_groups_)) {
     widget->setVisible(state != State::LoggedIn);
@@ -95,7 +96,7 @@ void LoginStateWidget::SetLoggedIn(const State state, const QString &account_nam
     // A login just failed - give focus back to the last crediental field (usually password).
     // We have to do this after control gets back to the
     // event loop because the user might have just closed a dialog and our widget might not be active yet.
-    QMetaObject::invokeMethod(this, &LoginStateWidget::FocusLastCredentialField);
+    QMetaObject::invokeMethod(this, &LoginStateWidget::FocusLastCredentialField, Qt::QueuedConnection);
   }
 
 }
@@ -118,16 +119,20 @@ void LoginStateWidget::FocusLastCredentialField() {
 
 }
 
+// Hides the "You are logged in/out" label completely.
 void LoginStateWidget::HideLoggedInState() {
   ui_->signed_in->hide();
   ui_->signed_out->hide();
 }
 
+// Installs an event handler on the field so that pressing enter will emit
+// LoginClicked() instead of doing the default action (closing the dialog).
 void LoginStateWidget::AddCredentialField(QWidget *widget) {
   widget->installEventFilter(this);
   credential_fields_ << widget;
 }
 
+// This widget (usually a QGroupBox) will be hidden when SetLoggedIn(true) is called.
 void LoginStateWidget::AddCredentialGroup(QWidget *widget) {
   credential_groups_ << widget;
 }

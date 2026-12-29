@@ -69,7 +69,7 @@ endif()
 
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(MSVC)
@@ -535,14 +535,14 @@ set(SOURCES
   src/core/signalchecker.cpp
   src/core/song.cpp
   src/core/songloader.cpp
-  src/core/stylehelper.cpp
   src/core/stylesheetloader.cpp
   src/core/taskmanager.cpp
   src/core/thread.cpp
   src/core/urlhandler.cpp
   src/core/urlhandlers.cpp
   src/core/iconloader.cpp
-  src/core/standarditemiconloader.cpp
+  src/core/iconmapper.cpp
+  src/core/scopedflag.cpp
   src/core/scopedtransaction.cpp
   src/core/translations.cpp
   src/core/localredirectserver.cpp
@@ -556,16 +556,18 @@ set(SOURCES
   src/core/jsonbaserequest.cpp
   src/core/oauthenticator.cpp
   src/core/appearance.cpp
+  src/core/treesortfilterproxymodel.cpp
 
   src/utilities/strutils.cpp
   src/utilities/envutils.cpp
   src/utilities/colorutils.cpp
-  src/utilities/cryptutils.cpp
+  src/utilities/credentialsutils.cpp
   src/utilities/fileutils.cpp
   src/utilities/diskutils.cpp
   src/utilities/imageutils.cpp
   src/utilities/macaddrutils.cpp
   src/utilities/mimeutils.cpp
+  src/utilities/modelutils.cpp
   src/utilities/randutils.cpp
   src/utilities/threadutils.cpp
   src/utilities/timeutils.cpp
@@ -587,28 +589,31 @@ set(SOURCES
   src/credentialsmanager/credentialsblockingbackend.cpp
   src/credentialsmanager/credentialsbackendsettings.cpp
 
-  src/tagreader/tagreaderclient.cpp
-  src/tagreader/tagreaderfilelocks.cpp
-  src/tagreader/tagreaderresult.cpp
-  src/tagreader/tagreaderbase.cpp
-  src/tagreader/tagreadertaglib.cpp
-  src/tagreader/tagreadergme.cpp
-  src/tagreader/tagreaderrequest.cpp
-  src/tagreader/tagreaderismediafilerequest.cpp
-  src/tagreader/tagreaderreadfilerequest.cpp
-  src/tagreader/tagreaderwritefilerequest.cpp
-  src/tagreader/tagreaderloadcoverdatarequest.cpp
-  src/tagreader/tagreaderloadcoverimagerequest.cpp
-  src/tagreader/tagreadersavecoverrequest.cpp
-  src/tagreader/tagreadersaveplaycountrequest.cpp
-  src/tagreader/tagreadersaveratingrequest.cpp
-  src/tagreader/tagreadersavelyricsrequest.cpp
-  src/tagreader/albumcovertagdata.cpp
-  src/tagreader/savetagcoverdata.cpp
-  src/tagreader/tagreaderreply.cpp
-  src/tagreader/tagreaderreadfilereply.cpp
-  src/tagreader/tagreaderloadcoverdatareply.cpp
-  src/tagreader/tagreaderloadcoverimagereply.cpp
+  src/tagger/taggerclient.cpp
+  src/tagger/taggerfilelocks.cpp
+  src/tagger/taggerresult.cpp
+  src/tagger/taggerbase.cpp
+  src/tagger/taggertaglib.cpp
+  src/tagger/filereffactory.cpp
+  src/tagger/taglibfilereffactory.cpp
+  src/tagger/taggerfilestream.cpp
+  src/tagger/taggergme.cpp
+  src/tagger/taggerrequest.cpp
+  src/tagger/taggerismediafilerequest.cpp
+  src/tagger/taggerreadfilerequest.cpp
+  src/tagger/taggerwritefilerequest.cpp
+  src/tagger/taggerloadcoverdatarequest.cpp
+  src/tagger/taggerloadcoverimagerequest.cpp
+  src/tagger/taggersavecoverrequest.cpp
+  src/tagger/taggersaveplaycountrequest.cpp
+  src/tagger/taggersaveratingrequest.cpp
+  src/tagger/taggersavelyricsrequest.cpp
+  src/tagger/albumcovertagdata.cpp
+  src/tagger/savetagcoverdata.cpp
+  src/tagger/taggerreply.cpp
+  src/tagger/taggerreadfilereply.cpp
+  src/tagger/taggerloadcoverdatareply.cpp
+  src/tagger/taggerloadcoverimagereply.cpp
 
   src/filterparser/filterparser.cpp
   src/filterparser/filtertree.cpp
@@ -652,6 +657,7 @@ set(SOURCES
   src/engine/audiodevicelisters.cpp
   src/engine/audiodevicelister.cpp
   src/engine/gststartup.cpp
+  src/engine/gstthreadtaskpool.cpp
   src/engine/gstengine.cpp
   src/engine/streammetadataparser.cpp
   src/engine/gstenginepipeline.cpp
@@ -661,11 +667,14 @@ set(SOURCES
   src/analyzer/analyzerbase.cpp
   src/analyzer/analyzercontainer.cpp
   src/analyzer/blockanalyzer.cpp
+  src/analyzer/boombaseanalyzer.cpp
   src/analyzer/boomanalyzer.cpp
   src/analyzer/turbineanalyzer.cpp
   src/analyzer/sonogramanalyzer.cpp
   src/analyzer/waverubberanalyzer.cpp
-  src/analyzer/rainbowanalyzer.cpp
+  src/analyzer/rainbowbaseanalyzer.cpp
+  src/analyzer/rainbowdashanalyzer.cpp
+  src/analyzer/nyancatanalyzer.cpp
 
   src/equalizer/equalizer.cpp
   src/equalizer/equalizerslider.cpp
@@ -696,7 +705,21 @@ set(SOURCES
   src/playlist/playlist.cpp
   src/playlist/playlistbackend.cpp
   src/playlist/playlistcontainer.cpp
-  src/playlist/playlistdelegates.cpp
+  src/playlist/queueditemdelegate.cpp
+  src/playlist/playlistdelegatebase.cpp
+  src/playlist/lengthitemdelegate.cpp
+  src/playlist/sizeitemdelegate.cpp
+  src/playlist/dateitemdelegate.cpp
+  src/playlist/lastplayeditemdelegate.cpp
+  src/playlist/filetypeitemdelegate.cpp
+  src/playlist/textitemdelegate.cpp
+  src/playlist/tagcompleter.cpp
+  src/playlist/tagcompletionitemdelegate.cpp
+  src/playlist/nativeseparatorsdelegate.cpp
+  src/playlist/songsourcedelegate.cpp
+  src/playlist/ratingitemdelegate.cpp
+  src/playlist/ebur128loudnesslufsitemdelegate.cpp
+  src/playlist/ebur128loudnessrangeluitemdelegate.cpp
   src/playlist/playlistfilter.cpp
   src/playlist/playlistheader.cpp
   src/playlist/playlistitem.cpp
@@ -754,6 +777,7 @@ set(SOURCES
   src/smartplaylists/smartplaylistsearchtermwidget.cpp
   src/smartplaylists/smartplaylistsearchtermwidgetoverlay.cpp
   src/smartplaylists/smartplaylistsmodel.cpp
+  src/smartplaylists/smartplaylistssortfiltermodel.cpp
   src/smartplaylists/smartplaylistsviewcontainer.cpp
   src/smartplaylists/smartplaylistsview.cpp
   src/smartplaylists/smartplaylistwizard.cpp
@@ -804,6 +828,7 @@ set(SOURCES
 
   src/settings/settingsdialog.cpp
   src/settings/settingspage.cpp
+  src/settings/streamingsettingspage.cpp
   src/settings/settingsitemdelegate.cpp
   src/settings/behavioursettingspage.cpp
   src/settings/collectionsettingspage.cpp
@@ -838,13 +863,18 @@ set(SOURCES
   src/widgets/favoritewidget.cpp
   src/widgets/freespacebar.cpp
   src/widgets/groupediconview.cpp
+  src/widgets/lineeditinterface.cpp
+  src/widgets/extendededitor.cpp
   src/widgets/lineedit.cpp
+  src/widgets/textedit.cpp
+  src/widgets/spinbox.cpp
+  src/widgets/checkbox.cpp
+  src/widgets/ratingbox.cpp
   src/widgets/linetextedit.cpp
   src/widgets/multiloadingindicator.cpp
   src/widgets/playingwidget.cpp
   src/widgets/renametablineedit.cpp
   src/widgets/sliderslider.cpp
-  src/widgets/prettyslider.cpp
   src/widgets/volumeslider.cpp
   src/widgets/stickyslider.cpp
   src/widgets/stretchheaderview.cpp
@@ -965,7 +995,6 @@ set(HEADERS
   src/core/thread.h
   src/core/urlhandlers.h
   src/core/urlhandler.h
-  src/core/standarditemiconloader.h
   src/core/mimedata.h
   src/core/stylesheetloader.h
   src/core/localredirectserver.h
@@ -974,17 +1003,18 @@ set(HEADERS
   src/core/jsonbaserequest.h
   src/core/oauthenticator.h
   src/core/appearance.h
+  src/core/treesortfilterproxymodel.h
 
   src/credentialsmanager/credentialsmanager.h
   src/credentialsmanager/credentialsreply.h
   src/credentialsmanager/credentialsbackendinterface.h
   src/credentialsmanager/credentialsblockingbackend.h
 
-  src/tagreader/tagreaderclient.h
-  src/tagreader/tagreaderreply.h
-  src/tagreader/tagreaderreadfilereply.h
-  src/tagreader/tagreaderloadcoverdatareply.h
-  src/tagreader/tagreaderloadcoverimagereply.h
+  src/tagger/taggerclient.h
+  src/tagger/taggerreply.h
+  src/tagger/taggerreadfilereply.h
+  src/tagger/taggerloadcoverdatareply.h
+  src/tagger/taggerloadcoverimagereply.h
 
   src/engine/enginebase.h
   src/engine/audiodevicelisters.h
@@ -994,11 +1024,14 @@ set(HEADERS
   src/analyzer/analyzerbase.h
   src/analyzer/analyzercontainer.h
   src/analyzer/blockanalyzer.h
+  src/analyzer/boombaseanalyzer.h
   src/analyzer/boomanalyzer.h
   src/analyzer/turbineanalyzer.h
   src/analyzer/sonogramanalyzer.h
   src/analyzer/waverubberanalyzer.h
-  src/analyzer/rainbowanalyzer.h
+  src/analyzer/rainbowbaseanalyzer.h
+  src/analyzer/rainbowdashanalyzer.h
+  src/analyzer/nyancatanalyzer.h
 
   src/equalizer/equalizer.h
   src/equalizer/equalizerslider.h
@@ -1023,7 +1056,21 @@ set(HEADERS
   src/playlist/playlist.h
   src/playlist/playlistbackend.h
   src/playlist/playlistcontainer.h
-  src/playlist/playlistdelegates.h
+  src/playlist/queueditemdelegate.h
+  src/playlist/playlistdelegatebase.h
+  src/playlist/lengthitemdelegate.h
+  src/playlist/sizeitemdelegate.h
+  src/playlist/dateitemdelegate.h
+  src/playlist/lastplayeditemdelegate.h
+  src/playlist/filetypeitemdelegate.h
+  src/playlist/textitemdelegate.h
+  src/playlist/tagcompleter.h
+  src/playlist/tagcompletionitemdelegate.h
+  src/playlist/nativeseparatorsdelegate.h
+  src/playlist/songsourcedelegate.h
+  src/playlist/ratingitemdelegate.h
+  src/playlist/ebur128loudnesslufsitemdelegate.h
+  src/playlist/ebur128loudnessrangeluitemdelegate.h
   src/playlist/playlistfilter.h
   src/playlist/playlistheader.h
   src/playlist/playlistlistcontainer.h
@@ -1068,6 +1115,7 @@ set(HEADERS
   src/smartplaylists/smartplaylistsearchtermwidget.h
   src/smartplaylists/smartplaylistsearchtermwidgetoverlay.h
   src/smartplaylists/smartplaylistsmodel.h
+  src/smartplaylists/smartplaylistssortfiltermodel.h
   src/smartplaylists/smartplaylistsviewcontainer.h
   src/smartplaylists/smartplaylistsview.h
   src/smartplaylists/smartplaylistwizard.h
@@ -1113,6 +1161,7 @@ set(HEADERS
 
   src/settings/settingsdialog.h
   src/settings/settingspage.h
+  src/settings/streamingsettingspage.h
   src/settings/settingsitemdelegate.h
   src/settings/behavioursettingspage.h
   src/settings/collectionsettingspage.h
@@ -1148,12 +1197,15 @@ set(HEADERS
   src/widgets/freespacebar.h
   src/widgets/groupediconview.h
   src/widgets/lineedit.h
+  src/widgets/textedit.h
+  src/widgets/spinbox.h
+  src/widgets/checkbox.h
+  src/widgets/ratingbox.h
   src/widgets/linetextedit.h
   src/widgets/multiloadingindicator.h
   src/widgets/playingwidget.h
   src/widgets/renametablineedit.h
   src/widgets/sliderslider.h
-  src/widgets/prettyslider.h
   src/widgets/volumeslider.h
   src/widgets/stickyslider.h
   src/widgets/stretchheaderview.h
@@ -1362,11 +1414,13 @@ if(APPLE)
     src/osd/osdmac.mm
     src/widgets/searchfield_mac.mm
     src/engine/macosaudiodevicelister.cpp
+    src/device/scopedioobject.cpp
     src/device/macosdevicelister.mm
   )
   list(APPEND HEADERS
     src/systemtrayicon/macsystemtrayicon.h
     src/osd/osdmac.h
+    src/device/scopedioobject.h
     src/device/macosdevicelister.h
   )
   if(HAVE_SPARKLE)
@@ -1395,8 +1449,8 @@ if(WIN32)
 endif()
 
 if(HAVE_STREAMTAGREADER)
-  list(APPEND SOURCES src/tagreader/streamtagreader.cpp src/tagreader/tagreaderreadstreamrequest.cpp src/tagreader/tagreaderreadstreamreply.cpp)
-  list(APPEND HEADERS src/tagreader/tagreaderreadstreamreply.h)
+  list(APPEND SOURCES src/tagger/streamtagreader.cpp src/tagger/taggerreadstreamrequest.cpp src/tagger/taggerreadstreamreply.cpp)
+  list(APPEND HEADERS src/tagger/taggerreadstreamreply.h)
 endif()
 
 if(HAVE_DISCORD_RPC)
@@ -1418,7 +1472,7 @@ if(HAVE_GLOBALSHORTCUTS)
   endif()
 
   if(HAVE_X11_GLOBALSHORTCUTS)
-    list(APPEND SOURCES src/globalshortcuts/globalshortcutsbackend-x11.cpp src/globalshortcuts/globalshortcut.cpp src/globalshortcuts/globalshortcut-x11.cpp)
+    list(APPEND SOURCES src/globalshortcuts/globalshortcutsbackend-x11.cpp src/globalshortcuts/globalshortcut.cpp src/globalshortcuts/globalshortcut-x11.cpp src/globalshortcuts/x11keymapper.cpp)
     list(APPEND HEADERS src/globalshortcuts/globalshortcutsbackend-x11.h src/globalshortcuts/globalshortcut.h)
   endif()
 
@@ -1428,7 +1482,7 @@ if(HAVE_GLOBALSHORTCUTS)
   endif()
 
   if(WIN32)
-    list(APPEND SOURCES src/globalshortcuts/globalshortcutsbackend-win.cpp src/globalshortcuts/globalshortcut.cpp src/globalshortcuts/globalshortcut-win.cpp)
+    list(APPEND SOURCES src/globalshortcuts/globalshortcutsbackend-win.cpp src/globalshortcuts/globalshortcut.cpp src/globalshortcuts/globalshortcut-win.cpp src/globalshortcuts/windowskeymapper.cpp)
     list(APPEND HEADERS src/globalshortcuts/globalshortcutsbackend-win.h src/globalshortcuts/globalshortcut.h)
   endif()
 
@@ -1884,9 +1938,6 @@ endif()
 if(HAVE_TRANSLATIONS AND INSTALL_TRANSLATIONS AND INSTALL_TRANSLATIONS_FILES)
   install(FILES ${INSTALL_TRANSLATIONS_FILES} DESTINATION share/strawberry/translations)
 endif()
-
-configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake_uninstall.cmake.in" "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake" IMMEDIATE @ONLY)
-add_custom_target(uninstall "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake")
 
 optional_component_summary_show()
 

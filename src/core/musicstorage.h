@@ -31,6 +31,7 @@
 #include <optional>
 
 #include <QMetaType>
+#include <QByteArray>
 #include <QString>
 #include <QList>
 #include <QImage>
@@ -43,40 +44,56 @@ class MusicStorage {
   explicit MusicStorage();
   virtual ~MusicStorage() = default;
 
-  enum Role {
+  enum Role : int {
     Role_Storage = Qt::UserRole + 100,
     Role_StorageForceConnect,
     Role_Capacity,
     Role_FreeSpace,
   };
 
-  // Values are saved in the database - don't change
   enum class TranscodeMode {
     Transcode_Always = 1,
     Transcode_Never = 2,
     Transcode_Unsupported = 3,
   };
 
+  enum class AlbumCoverType {
+    PreserveAsIs = 0,
+    Embedded = 1,
+    AlbumDirectory = 2,
+  };
+
+  struct AlbumCoverOptions {
+    AlbumCoverOptions() : copy(true), type(AlbumCoverType::PreserveAsIs), max_size(0) {}
+    bool copy;
+    AlbumCoverType type;
+    int max_size;
+  };
+
   using ProgressFunction = std::function<void (float progress)>;
 
   struct CopyJob {
-    CopyJob() : overwrite_(false), remove_original_(false), albumcover_(false) {}
-    // The file which is removed when remove_original_ is set, this is not the source when the source is a transcoded temporary file.
+    CopyJob() : overwrite_(false), remove_original_(false), albumcover_(false), cover_required_(false), cover_embedded_(false) {}
     QString original() const { return original_source_.isEmpty() ? source_ : original_source_; }
+    QString cover_original() const { return cover_original_.isEmpty() ? cover_source_ : cover_original_; }
     QString source_;
     QString original_source_;
-    // The collection or device directory of the original, empty directories left by removing the original are removed up to this directory, but not this directory itself.
-    // When it's empty, no directories are removed.
     QString original_root_;
     QString destination_;
     Song metadata_;
     bool overwrite_;
     bool remove_original_;
     bool albumcover_;
+    bool cover_required_;
+    bool cover_embedded_;
+    QByteArray cover_embedded_hash_;
+    QByteArray cover_original_hash_;
     QString cover_source_;
+    QString cover_original_;
     QString cover_dest_;
     QImage cover_image_;
     ProgressFunction progress_;
+    std::function<void()> song_installed_;
     QString playlist_;
   };
 
@@ -88,13 +105,15 @@ class MusicStorage {
 
   virtual Song::Source source() const = 0;
   virtual QString LocalPath() const { return QString(); }
+  virtual bool UsesAlbumCoverFiles() const { return !LocalPath().isEmpty(); }
   virtual std::optional<int> collection_directory_id() const { return std::optional<int>(); }
 
   virtual TranscodeMode GetTranscodeMode() const { return TranscodeMode::Transcode_Never; }
   virtual Song::FileType GetTranscodeFormat() const { return Song::FileType::Unknown; }
-  virtual bool GetSupportedFiletypes(QList<Song::FileType> *ret) { Q_UNUSED(ret); return true; }
+  virtual AlbumCoverOptions GetAlbumCoverOptions() const { return AlbumCoverOptions(); }
+  virtual bool GetSupportedFiletypes(QList<Song::FileType> &filetypes) { Q_UNUSED(filetypes); return true; }
 
-  virtual bool StartCopy(QList<Song::FileType> *supported_types) { Q_UNUSED(supported_types); return true; }
+  virtual bool StartCopy(QList<Song::FileType> &supported_filetypes) { Q_UNUSED(supported_filetypes); return true; }
   virtual bool CopyToStorage(const CopyJob &job, QString &error_text) = 0;
   virtual bool FinishCopy(bool success, QString &error_text) { Q_UNUSED(error_text); return success; }
 
