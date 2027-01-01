@@ -68,10 +68,10 @@ jobs:
             if [ -e "${dir}" ]; then mv "${dir}" "${dir}.disabled"; fi
           done
           find "/c/program files (x86)/windows kits/10/include" "/c/program files (x86)/windows kits/10/lib" -type f \( -iname 'icu*.lib' -o -iname 'icu*.h' \) -delete
-          echo "enable_spotify=$(test -f "${{env.prefix_path_unix}}/lib/gstreamer-1.0/gstspotify.dll" && echo ON || echo OFF)" >> $GITHUB_ENV
+          echo "enable_spotify=$(test -f "${{env.prefix_path_unix}}/lib/gstreamer-1.0/gstspotify.dll" && echo ON || echo OFF)" >> "$GITHUB_ENV"
           key=$(openssl rand -hex 32)
           echo "::add-mask::${key}"
-          echo "api_credentials_encryption_key=${key}" >> $GITHUB_ENV
+          echo "api_credentials_encryption_key=${key}" >> "$GITHUB_ENV"
 
       - name: Cleanup PATH
         uses: egor-tensin/cleanup-path@e5d081b08b72386b66603cdede2bfa9aa0cdfdd7 # v5.0.5
@@ -94,15 +94,27 @@ jobs:
             echo "::warning::Could not download ccache, building without ccache."
             exit 0
           fi
-          unzip -q "${RUNNER_TEMP}/ccache.zip" -d "${RUNNER_TEMP}/ccache"
-          ccache="$(cygpath -m "$(find "${RUNNER_TEMP}/ccache" -name ccache.exe | head -n 1)")"
-          echo "CCACHE_DIR=$(cygpath -m "${RUNNER_TEMP}/ccache-dir")" >> $GITHUB_ENV
-          echo "CCACHE_BASEDIR=$(cygpath -m "${GITHUB_WORKSPACE}")" >> $GITHUB_ENV
-          echo "CCACHE_NOHASHDIR=true" >> $GITHUB_ENV
-          echo "CCACHE_MAXSIZE=1G" >> $GITHUB_ENV
-          echo "CMAKE_C_COMPILER_LAUNCHER=${ccache}" >> $GITHUB_ENV
-          echo "CMAKE_CXX_COMPILER_LAUNCHER=${ccache}" >> $GITHUB_ENV
-          echo "ccache=${ccache}" >> $GITHUB_ENV
+          # PowerShell expands its own environment variables.
+          # shellcheck disable=SC2016
+          if ! pwsh -NoProfile -Command 'Expand-Archive -LiteralPath "$env:RUNNER_TEMP/ccache.zip" -DestinationPath "$env:RUNNER_TEMP/ccache" -ErrorAction Stop'; then
+            echo "::warning::Could not extract ccache, building without ccache."
+            exit 0
+          fi
+          ccache=$(find "${RUNNER_TEMP}/ccache" -type f -name ccache.exe -print -quit)
+          if [ -z "${ccache}" ]; then
+            echo "::warning::Missing ccache.exe, building without ccache."
+            exit 0
+          fi
+          ccache=$(cygpath -m "${ccache}")
+          {
+            echo "CCACHE_DIR=$(cygpath -m "${RUNNER_TEMP}/ccache-dir")"
+            echo "CCACHE_BASEDIR=$(cygpath -m "${GITHUB_WORKSPACE}")"
+            echo "CCACHE_NOHASHDIR=true"
+            echo "CCACHE_MAXSIZE=1G"
+            echo "CMAKE_C_COMPILER_LAUNCHER=${ccache}"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=${ccache}"
+            echo "ccache=${ccache}"
+          } >> "$GITHUB_ENV"
 
       - name: Setup MSVC Environment
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
