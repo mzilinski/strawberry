@@ -380,6 +380,18 @@ class PlayerTest : public ::testing::Test {
 
   static constexpr quint64 kResumedPositionSec = 180;
 
+  // Expects the playback status which is saved when exiting now.
+  void ExpectSavedPlaybackStatus(const EngineBase::State state, const int playlist_id, const quint64 position_sec) {
+    player_->SavePlaybackStatus();
+    Settings s;
+    s.beginGroup("Player");
+    EXPECT_EQ(state, static_cast<EngineBase::State>(s.value("playback_state").toInt()));
+    EXPECT_EQ(playlist_id, s.value("playback_playlist").toInt());
+    EXPECT_EQ(position_sec, s.value("playback_position").toULongLong());
+    s.endGroup();
+    RemoveResumeSettings();
+  }
+
   // Resumes the playback saved when exiting, the track is still loading.
   SharedPtr<TestEngine> ResumePlaybackLoadingAsynchronously(const EngineBase::State state) {
     // Nothing is played at startup.
@@ -520,6 +532,40 @@ TEST_F(PlayerTest, CurrentTrackIsNotLoadingAfterStop) {
 
   player_->Stop();
   EXPECT_FALSE(player_->is_current_track_loading());
+
+}
+
+// Regression test: the position of the previous track was returned to MPRIS clients for the current track while it was loading.
+TEST_F(PlayerTest, PositionIsOffsetOfTrackWhichIsLoading) {
+
+  const SharedPtr<TestEngine> engine = PlayFirstTrackAndLoadSecondTrack();
+  if (HasFatalFailure()) return;
+  engine->current_position_nanosec = 9'000'000'000LL;
+  EXPECT_EQ(static_cast<qint64>(kSecondTrackOffset), player_->PositionNanosec());
+
+  // The track doesn't progress while it's paused before it's loaded.
+  player_->Pause();
+  EngineStateChanged(EngineBase::State::Paused);
+  EXPECT_EQ(static_cast<qint64>(kSecondTrackOffset), player_->PositionNanosec());
+
+  // The engine has the track when it's loaded.
+  SecondTrackLoaded();
+  engine->current_position_nanosec = 6'000'000'000LL;
+  EXPECT_EQ(6'000'000'000LL, player_->PositionNanosec());
+
+}
+
+TEST_F(PlayerTest, PositionIsKeptWhileLoadingExpiredStreamUrl) {
+
+  const SharedPtr<TestEngine> engine = PlayTrackFollowedBySameTrack();
+  if (HasFatalFailure()) return;
+  engine->current_position_nanosec = 9'000'000'000LL;
+  engine->current_state = EngineBase::State::Paused;
+  EngineStateChanged(EngineBase::State::Paused);
+
+  UnPauseWithExpiredStreamUrl();
+  ASSERT_TRUE(player_->is_current_track_loading());
+  EXPECT_EQ(9'000'000'000LL, player_->PositionNanosec());
 
 }
 
@@ -1601,6 +1647,36 @@ TEST_F(PlayerTest, SavesPlaybackStatusOnlyForLastPlayedSong) {
   player_->SavePlaybackStatus();
   EXPECT_EQ(EngineBase::State::Empty, saved_state());
   EXPECT_EQ(-1, saved_playlist());
+
+}
+
+// Regression test: the position of the previous track was saved for the current track when exiting while the current track was loading.
+TEST_F(PlayerTest, SavesOffsetOfTrackWhichIsLoading) {
+
+  const SharedPtr<TestEngine> engine = PlayFirstTrackAndLoadSecondTrack();
+  if (HasFatalFailure()) return;
+  const int id = playlist_manager_->active_id();
+  constexpr quint64 kSecondTrackOffsetSec = kSecondTrackOffset / 1'000'000'000ULL;
+  engine->current_position_nanosec = 150'000'000'000LL;
+  ExpectSavedPlaybackStatus(EngineBase::State::Playing, id, kSecondTrackOffsetSec);
+
+  // The position of the engine is saved when the track is loaded.
+  SecondTrackLoaded();
+  engine->current_position_nanosec = 20'000'000'000LL;
+  ExpectSavedPlaybackStatus(EngineBase::State::Playing, id, 20);
+
+}
+
+// Regression test: the saved playback was lost when exiting again while the resumed track was still loading.
+TEST_F(PlayerTest, SavesResumedTrackWhichIsLoading) {
+
+  const int id = playlist_manager_->current_id();
+  for (const EngineBase::State state : {EngineBase::State::Playing, EngineBase::State::Paused}) {
+    ResumePlaybackLoadingAsynchronously(state);
+    ExpectSavedPlaybackStatus(state, id, kResumedPositionSec);
+    player_->Stop();
+    ExpectSavedPlaybackStatus(EngineBase::State::Empty, -1, 0);
+  }
 
 }
 
