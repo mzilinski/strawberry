@@ -17,18 +17,16 @@
  *
  */
 
-#ifndef CDDAUTILS_H
-#define CDDAUTILS_H
+#ifndef FFTWMUTEX_H
+#define FFTWMUTEX_H
 
-#include <QString>
-#include <QUrl>
+#include <QMutex>
 
-namespace Utilities {
+inline QMutex &FFTWMutex() {
 
-QUrl CDDAUrlFromDevice(const QString &device);
+  static QMutex mutex;
+  return mutex;
 
-QString CDDADeviceFromUrlPath(const QString &path);
+}
 
-}  // namespace Utilities
-
-#endif  // CDDAUTILS_H
+#endif  // FFTWMUTEX_H

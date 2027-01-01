@@ -21,10 +21,8 @@
 #ifndef STRUTILS_H
 #define STRUTILS_H
 
-#include <QByteArray>
 #include <QString>
 #include <QStringList>
-#include <QUrl>
 #include <QMetaObject>
 #include <QSize>
 #include <QLocale>
@@ -33,6 +31,8 @@ namespace Utilities {
 
 QString PrettySize(const quint64 bytes, const QLocale &locale = QLocale());
 QString PrettySize(const QSize size);
+
+QString CountText(const char *context, const char *source_text, const int count, const QString &english_singular, const QString &english_plural);
 
 QString PathWithoutFilenameExtension(const QString &filename);
 QString FiddleFileExtension(const QString &filename, const QString &new_extension);
@@ -45,13 +45,6 @@ QStringList Prepend(const QString &text, const QStringList &list);
 QStringList Updateify(const QStringList &list);
 
 QString StringListToHTML(const QStringList &string_list);
-
-QString UrlForLog(const QUrl &url);
-QString UrlForLog(const QByteArray &url);
-
-QString RedactUrls(const QString &text);
-
-QString RedactUrls(const QString &text, const QUrl &url);
 
 }  // namespace Utilities
 

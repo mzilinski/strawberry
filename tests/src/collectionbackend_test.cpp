@@ -19,6 +19,7 @@
  *
  */
 
+#include <limits>
 #include <memory>
 #include <functional>
 #include <algorithm>
@@ -28,7 +29,10 @@
 #include "gtest_include.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QSet>
 #include <QPair>
 #include <QSignalSpy>
@@ -45,6 +49,7 @@
 #include "core/logging.h"
 #include "core/song.h"
 #include "core/memorydatabase.h"
+#include "utilities/coverutils.h"
 #include "constants/timeconstants.h"
 #include "collection/collectionbackend.h"
 #include "collection/collectionmanager.h"
@@ -1068,7 +1073,7 @@ TEST_F(SingleSong, GetAlbumSongsIncludesCompilation) {
   AddDummySong();
   if (HasFatalFailure()) return;
 
-  const SongList songs = backend_->GetAlbumSongs(song_.effective_albumartist(), u"Album"_s);
+  const SongList songs = backend_->GetAlbumSongs(song_.collection_albumartist(), u"Album"_s);
   ASSERT_EQ(1, songs.size());
   EXPECT_TRUE(songs[0].is_compilation());
 
@@ -1533,6 +1538,24 @@ TEST_F(CollectionBackendTest, SongPathChangedKeepsChangesMadeWhileMoving) {
   EXPECT_FLOAT_EQ(0.8F, moved_song.rating());
   EXPECT_EQ(u"fingerprint"_s, moved_song.fingerprint());
   EXPECT_EQ(std::optional<double>(-14.0), moved_song.ebur128_integrated_loudness_lufs());
+
+}
+
+// Regression test: songs which were too short or too quiet to be measured are stored with an infinite loudness in existing databases.
+TEST_F(CollectionBackendTest, InfiniteLoudnessIsReadAsFailedAnalysis) {
+
+  backend_->AddDirectory(u"/tmp"_s);
+  Song song = MakeDummySong(1);
+  song.set_url(QUrl::fromLocalFile(u"/tmp/silent.flac"_s));
+  song.set_ebur128_integrated_loudness_lufs(-std::numeric_limits<double>::infinity());
+  song.set_ebur128_loudness_range_lu(0.0);
+  backend_->AddOrUpdateSongs(SongList() << song);
+
+  const Song silent_song = backend_->GetSongsByUrl(QUrl::fromLocalFile(u"/tmp/silent.flac"_s)).value(0);
+  ASSERT_TRUE(silent_song.is_valid());
+  EXPECT_FALSE(silent_song.ebur128_integrated_loudness_lufs().has_value());
+  EXPECT_FALSE(silent_song.ebur128_loudness_range_lu().has_value());
+  EXPECT_TRUE(silent_song.ebur128_analysis_failed());
 
 }
 
@@ -2790,6 +2813,35 @@ TEST_F(CollectionBackendTest, AlbumArtOfAlbumsWithoutAlbumArtist) {
 
 }
 
+// Regression test: changing the cover of an album also changed it for the song of a compilation with the same name by the same artist.
+TEST_F(CollectionBackendTest, AlbumArtOfAlbumIsNotUpdatedForCompilation) {
+
+  backend_->AddDirectory(u"/tmp"_s);
+
+  SongList songs;
+  for (int i = 1; i <= 2; ++i) {
+    Song song = MakeDummySong(1);
+    song.set_artist(u"Artist"_s);
+    song.set_album(u"Album"_s);
+    song.set_compilation(i == 2);
+    song.set_url(QUrl::fromLocalFile(QStringLiteral("/tmp/%1.flac").arg(i)));
+    songs << song;
+  }
+  backend_->AddOrUpdateSongs(songs);
+  EXPECT_EQ(1, backend_->GetAlbumSongs(u"Artist"_s, u"Album"_s).count());
+  EXPECT_EQ(1, backend_->GetAlbumDiscSongs(u"Artist"_s, u"Album"_s, -1).count());
+
+  const QUrl cover_url = QUrl::fromLocalFile(u"/tmp/cover.jpg"_s);
+  backend_->UpdateManualAlbumArt(u"Artist"_s, u"Album"_s, -1, cover_url);
+  EXPECT_EQ(cover_url, backend_->GetSongById(1).art_manual());
+  EXPECT_TRUE(backend_->GetSongById(2).art_manual().isEmpty());
+
+  backend_->UnsetAlbumArt(u"Artist"_s, u"Album"_s, -1);
+  EXPECT_TRUE(backend_->GetSongById(1).art_unset());
+  EXPECT_FALSE(backend_->GetSongById(2).art_unset());
+
+}
+
 // The discs of an album are listed separately in the cover manager, and the cover is only updated for the disc, songs without a disc number have their own cover.
 TEST_F(CollectionBackendTest, AlbumArtIsUpdatedForDisc) {
 
@@ -2824,8 +2876,9 @@ TEST_F(CollectionBackendTest, AlbumArtIsUpdatedForDisc) {
     // The disc number 0 is the same as no disc number.
     const int disc = std::max(0, discs.at(i));
     QSignalSpy changed_spy(&*backend_, &CollectionBackend::SongsChanged);
-    backend_->UpdateManualAlbumArt(u"Artist"_s, u"Album"_s, disc, cover_url);
+    // A new embedded cover replaces the manual cover, so the manual cover is set last.
     backend_->UpdateEmbeddedAlbumArt(u"Artist"_s, u"Album"_s, disc, true);
+    backend_->UpdateManualAlbumArt(u"Artist"_s, u"Album"_s, disc, cover_url);
     for (int j = 0; j < discs.count(); ++j) {
       const Song song = backend_->GetSongById(j + 1);
       EXPECT_EQ(i == j, song.art_manual() == cover_url) << i << " " << j;
@@ -2897,6 +2950,85 @@ TEST_F(CollectionBackendTest, UpdateEmbeddedAlbumArtByUrlsOnlyUpdatesThoseSongs)
   backend_->UpdateEmbeddedAlbumArtByUrls(QList<QUrl>() << QUrl::fromLocalFile(u"/tmp/1.flac"_s), false);
   EXPECT_FALSE(backend_->GetSongById(1).art_embedded());
   EXPECT_TRUE(backend_->GetSongById(1).art_unset());
+
+}
+
+// Regression test: the manual cover was kept when another cover was embedded, so it was still shown instead of the new cover.
+TEST_F(CollectionBackendTest, NewEmbeddedCoverReplacesManualCover) {
+
+  backend_->AddDirectory(u"/tmp"_s);
+
+  const QUrl cover_url = QUrl::fromLocalFile(u"/covers/cover.jpg"_s);
+  SongList songs;
+  for (int i = 1; i <= 2; ++i) {
+    Song song = MakeDummySong(1);
+    song.set_title(QStringLiteral("Title %1").arg(i));
+    song.set_artist(u"Artist"_s);
+    song.set_album(u"Album"_s);
+    song.set_art_manual(cover_url);
+    song.set_url(QUrl::fromLocalFile(QStringLiteral("/tmp/%1.mp3").arg(i)));
+    songs << song;
+  }
+  backend_->AddOrUpdateSongs(songs);
+
+  // Removing an embedded cover keeps the manual cover.
+  const QList<QUrl> urls = QList<QUrl>() << songs.first().url();
+  backend_->UpdateEmbeddedAlbumArtByUrls(urls, false);
+  backend_->UpdateEmbeddedAlbumArt(u"Artist"_s, u"Album"_s, -1, false);
+  EXPECT_EQ(cover_url, backend_->GetSongById(1).art_manual());
+  EXPECT_EQ(cover_url, backend_->GetSongById(2).art_manual());
+
+  // Only the songs in the files the cover was saved to are changed.
+  QSignalSpy changed_spy(&*backend_, &CollectionBackend::SongsChanged);
+  backend_->UpdateEmbeddedAlbumArtByUrls(urls, true);
+  ASSERT_EQ(1, changed_spy.count());
+  const SongList changed_songs = changed_spy.first().first().value<SongList>();
+  ASSERT_EQ(1, changed_songs.count());
+  EXPECT_TRUE(changed_songs.first().art_manual().isEmpty());
+  EXPECT_TRUE(backend_->GetSongById(1).art_manual().isEmpty());
+  EXPECT_EQ(cover_url, backend_->GetSongById(2).art_manual());
+
+  backend_->UpdateEmbeddedAlbumArt(u"Artist"_s, u"Album"_s, -1, true);
+  EXPECT_TRUE(backend_->GetSongById(2).art_manual().isEmpty());
+
+}
+
+// The songs of a CUE sheet share the URL of the file, only the song with the beginning is updated.
+TEST_F(CollectionBackendTest, UpdateManualSongArtOnlyUpdatesThatSong) {
+
+  backend_->AddDirectory(u"/tmp"_s);
+
+  const QUrl url = QUrl::fromLocalFile(u"/tmp/file.flac"_s);
+  SongList songs;
+  for (int i = 1; i <= 3; ++i) {
+    Song song = MakeDummySong(1);
+    song.set_title(QStringLiteral("Title %1").arg(i));
+    song.set_artist(u"Artist"_s);
+    song.set_album(QString());
+    song.set_art_unset(true);
+    song.set_url(i == 3 ? QUrl::fromLocalFile(u"/tmp/other.flac"_s) : url);
+    song.set_beginning_nanosec(i == 2 ? 60 * kNsecPerSec : 0);
+    songs << song;
+  }
+  backend_->AddOrUpdateSongs(songs);
+  ASSERT_EQ(3, backend_->GetAllSongs().count());
+
+  const QUrl cover_url = QUrl::fromLocalFile(u"/tmp/cover file.jpg"_s);
+  QSignalSpy changed_spy(&*backend_, &CollectionBackend::SongsChanged);
+  backend_->UpdateManualSongArt(url, 60 * kNsecPerSec, cover_url);
+  ASSERT_EQ(1, changed_spy.count());
+  ASSERT_EQ(1, changed_spy.first().first().value<SongList>().count());
+
+  const SongList stored_songs = backend_->GetAllSongs();
+  for (const Song &song : stored_songs) {
+    const bool changed = song.title() == "Title 2"_L1;
+    EXPECT_EQ(changed ? cover_url : QUrl(), song.art_manual()) << song.title().toStdString();
+    EXPECT_EQ(!changed, song.art_unset()) << song.title().toStdString();
+  }
+
+  // Nothing is changed for a song which is not in the collection.
+  backend_->UpdateManualSongArt(QUrl::fromLocalFile(u"/tmp/missing.flac"_s), 0, cover_url);
+  EXPECT_EQ(1, changed_spy.count());
 
 }
 
@@ -3264,6 +3396,76 @@ TEST_F(CollectionBackendTest, ForceCompilationOnlyChangesSongsInTheDirectories) 
         EXPECT_FALSE(song.is_compilation()) << filename;
       }
     }
+  }
+
+}
+
+// Regression test: a cover in the cache was only used for the songs, the album was listed without a cover, so fetching the missing covers in the cover manager replaced the cover in the cache.
+TEST_F(CollectionBackendTest, AlbumsAreListedWithCoverInCache) {
+
+  enum class Album {
+    Artist,
+    Disc,
+    Compilation,
+    CoverInDatabase,
+    Embedded,
+    NoCover
+  };
+
+  backend_->AddDirectory(u"/tmp"_s);
+  const QString image_cache_dir = Song::ImageCacheDir(Song::Source::Collection);
+  ASSERT_TRUE(QDir().mkpath(image_cache_dir));
+  const QUrl database_cover_url = QUrl::fromLocalFile(u"/covers/cover.jpg"_s);
+
+  for (const Album album : {Album::Artist, Album::Disc, Album::Compilation, Album::CoverInDatabase, Album::Embedded, Album::NoCover}) {
+    SCOPED_TRACE(static_cast<int>(album));
+
+    const QString name = QStringLiteral("Cached cover test %1").arg(static_cast<int>(album));
+    const int disc = album == Album::Disc ? 2 : -1;
+    Song song = MakeDummySong(1);
+    song.set_source(Song::Source::Collection);
+    song.set_title(u"Title"_s);
+    song.set_artist(u"Artist"_s);
+    song.set_album(name);
+    song.set_disc(disc);
+    song.set_compilation(album == Album::Compilation);
+    song.set_art_embedded(album == Album::Embedded);
+    song.set_url(QUrl::fromLocalFile(QStringLiteral("/tmp/%1-2.flac").arg(name)));
+
+    const QString cover_filename = image_cache_dir + u'/' + QString::fromLatin1(CoverUtils::Sha1CoverHash(song.cover_albumartist(), name, disc).toHex()) + u".jpg"_s;
+    const QScopeGuard remove_cover([&cover_filename]() { QFile::remove(cover_filename); });
+    if (album != Album::NoCover) {
+      QFile file(cover_filename);
+      ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+      file.close();
+    }
+
+    // The album is listed with the cover of its first song, the song added later is the first one, and is added without the cover.
+    Song first_song = song;
+    first_song.set_url(QUrl::fromLocalFile(QStringLiteral("/tmp/%1-1.flac").arg(name)));
+    if (album == Album::CoverInDatabase) {
+      first_song.set_art_manual(database_cover_url);
+    }
+    else if (album != Album::NoCover && album != Album::Embedded) {
+      song.set_art_manual(QUrl::fromLocalFile(cover_filename));
+    }
+    backend_->AddOrUpdateSongs(SongList() << song);
+    backend_->AddOrUpdateSongs(SongList() << first_song);
+
+    QUrl expected_cover_url;
+    if (album == Album::CoverInDatabase) {
+      expected_cover_url = database_cover_url;
+    }
+    else if (album != Album::NoCover && album != Album::Embedded) {
+      expected_cover_url = QUrl::fromLocalFile(cover_filename);
+    }
+
+    const CollectionBackend::AlbumList albums = album == Album::Compilation ? backend_->GetCompilationAlbums() : backend_->GetAllAlbums();
+    const CollectionBackend::AlbumList::const_iterator it = std::find_if(albums.begin(), albums.end(), [&name](const CollectionBackend::Album &listed_album) { return listed_album.album == name; });
+    ASSERT_NE(albums.end(), it);
+    EXPECT_EQ(2, it->urls.count());
+    EXPECT_EQ(expected_cover_url, it->art_manual);
+    EXPECT_EQ(backend_->GetSongByUrl(first_song.url()).art_manual(), it->art_manual);
   }
 
 }

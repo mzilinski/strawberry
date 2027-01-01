@@ -55,9 +55,11 @@ class CollectionBackendInterface : public QObject {
   explicit CollectionBackendInterface(QObject *parent = nullptr) : QObject(parent) {}
 
   struct Album {
-    Album() : disc(-1), art_embedded(false), art_unset(false), filetype(Song::FileType::Unknown) {}
-    Album(const QString &_album_artist, const QString &_album, const int _disc, const bool _art_embedded, const QUrl &_art_automatic, const QUrl &_art_manual, const bool _art_unset, const QList<QUrl> &_urls, const Song::FileType _filetype, const QString &_cue_path)
+    Album() : compilation(false), disc(-1), art_embedded(false), art_unset(false), filetype(Song::FileType::Unknown) {}
+    Album(const QString &_album_artist, const QString &_cover_albumartist, const bool _compilation, const QString &_album, const int _disc, const bool _art_embedded, const QUrl &_art_automatic, const QUrl &_art_manual, const bool _art_unset, const QList<QUrl> &_urls, const Song::FileType _filetype, const QString &_cue_path)
         : album_artist(_album_artist),
+          cover_albumartist(_cover_albumartist),
+          compilation(_compilation),
           album(_album),
           disc(_disc),
           art_embedded(_art_embedded),
@@ -69,6 +71,8 @@ class CollectionBackendInterface : public QObject {
           cue_path(_cue_path) {}
 
     QString album_artist;
+    QString cover_albumartist;
+    bool compilation;
     QString album;
     int disc;
 
@@ -195,8 +199,11 @@ class CollectionBackend : public CollectionBackendInterface {
   void UpdateEmbeddedAlbumArtAsync(const QString &effective_albumartist, const QString &album, const int disc, const bool art_embedded) override;
   void UpdateEmbeddedAlbumArtByUrlsAsync(const QList<QUrl> &urls, const bool art_embedded);
   void UpdateManualAlbumArtAsync(const QString &effective_albumartist, const QString &album, const int disc, const QUrl &art_manual) override;
+  void UpdateManualSongArtAsync(const QUrl &url, const qint64 beginning, const QUrl &art_manual);
   void UnsetAlbumArtAsync(const QString &effective_albumartist, const QString &album, const int disc) override;
   void ClearAlbumArtAsync(const QString &effective_albumartist, const QString &album, const int disc, const bool art_unset) override;
+  void ClearDeletedAlbumArtAsync(const QString &effective_albumartist, const QString &album, const int disc, const QList<QUrl> &urls, const QList<QUrl> &art_urls);
+  static bool ClearDeletedArt(Song &song, const QList<QUrl> &urls, const QList<QUrl> &art_urls);
 
   Song GetSongById(const int id) override;
   SongList GetSongsById(const QList<int> &ids);
@@ -264,8 +271,10 @@ class CollectionBackend : public CollectionBackendInterface {
   void UpdateEmbeddedAlbumArt(const QString &effective_albumartist, const QString &album, const int disc, const bool art_embedded);
   void UpdateEmbeddedAlbumArtByUrls(const QList<QUrl> &urls, const bool art_embedded);
   void UpdateManualAlbumArt(const QString &effective_albumartist, const QString &album, const int disc, const QUrl &art_manual);
+  void UpdateManualSongArt(const QUrl &url, const qint64 beginning, const QUrl &art_manual);
   void UnsetAlbumArt(const QString &effective_albumartist, const QString &album, const int disc);
   void ClearAlbumArt(const QString &effective_albumartist, const QString &album, const int disc, const bool art_unset);
+  void ClearDeletedAlbumArt(const QString &effective_albumartist, const QString &album, const int disc, const QList<QUrl> &urls, const QList<QUrl> &art_urls);
   void ForceCompilation(const QString &album, const QStringList &artists, const QStringList &directories, const bool on);
   void IncrementPlayCount(const int id);
   void IncrementSkipCount(const int id, const float progress);

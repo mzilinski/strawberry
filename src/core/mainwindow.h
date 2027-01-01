@@ -202,6 +202,7 @@ class MainWindow : public QMainWindow, public PlatformInterface {
   void StopAfterCurrent();
 
   void SongChanged(const Song &song);
+  void SongMetadataChanged(const Song &song);
   void MuteChanged(const bool mute);
 
   void CopyFilesToCollection(const QList<QUrl> &urls);
@@ -341,6 +342,7 @@ class MainWindow : public QMainWindow, public PlatformInterface {
   QModelIndex PlaylistMenuIndex() const;
 
   static void SetColumnValue(Playlist *playlist, const QList<QPersistentModelIndex> &source_indexes, const Playlist::Column column, const QVariant &value, const int edited_row = -1);
+  static void UpdateFetchedMetadata(const QPersistentModelIndex &index, const Song &fetched_song);
 
 #ifdef HAVE_DBUS
   void UpdateTaskbarProgress(const bool visible, const double progress = 0);

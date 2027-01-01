@@ -89,6 +89,7 @@ class ContextView : public QWidget {
   static void SetDataLabel(QLabel *title_label, QLabel *label, const QString &text);
   void NoSong();
   void SetSong();
+  bool HaveLyricsChanged(const Song &song) const;
   void UpdateSong(const Song &song);
   void ResetSong();
   void SearchLyrics();
@@ -114,6 +115,7 @@ class ContextView : public QWidget {
   void UpdateLyricsCursor(const QPoint position);
   void SeekToSyncedLyricsLine(const qsizetype line);
   void DisableSeekToLine();
+  bool IsPlayingSongEditable() const;
 
  Q_SIGNALS:
   void AlbumEnabledChanged();

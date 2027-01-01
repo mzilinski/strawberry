@@ -46,6 +46,7 @@
 #include "core/logging.h"
 #include "core/song.h"
 #include "utilities/strutils.h"
+#include "utilities/urlutils.h"
 #include "utilities/coverutils.h"
 #include "utilities/imageutils.h"
 #include "utilities/mimeutils.h"
@@ -571,7 +572,7 @@ void PlexRequest::AlbumCoverReceived(QNetworkReply *reply, const AlbumCoverReque
   // The songs keep the cover URL, so the cover is downloaded again on the next sync.
 
   if (reply->error() != QNetworkReply::NoError) {
-    qLog(Warning) << "Plex:" << reply->errorString() << reply->error() << "for" << Utilities::UrlForLog(request.url);
+    qLog(Warning) << "Plex:" << PlexService::NetworkErrorString(reply) << "for" << Utilities::UrlForLog(request.url);
     album_covers_requests_sent_.remove(request.image_id);
     return;
   }

@@ -2,7 +2,7 @@
  * Strawberry Music Player
  * This file was part of Clementine.
  * Copyright 2010, David Sansome <me@davidsansome.com>
- * Copyright 2019-2021, Jonas Kvinge <jonas@jkvinge.net>
+ * Copyright 2019-2026, Jonas Kvinge <jonas@jkvinge.net>
  *
  * Strawberry is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -32,6 +32,7 @@
 #include "core/standardpaths.h"
 #include "core/song.h"
 #include "core/temporaryfile.h"
+#include "utilities/imageutils.h"
 #include "albumcoverloader.h"
 #include "albumcoverloaderresult.h"
 #include "currentalbumcoverloader.h"
@@ -78,6 +79,16 @@ void CurrentAlbumCoverLoader::LoadAlbumCover(const Song &song) {
 
 }
 
+// The cover is for a disc, so the song needs the new disc number when it was edited, otherwise the cover is changed for the old disc.
+// The cover is not loaded again, since that would show the song notification again, and the art is kept, since it can be newer than the art in the playlist.
+void CurrentAlbumCoverLoader::SongMetadataChanged(const Song &song) {
+
+  if (song != last_song_) return;
+
+  last_song_.SetDiscAndCompilation(song);
+
+}
+
 void CurrentAlbumCoverLoader::AlbumCoverReady(const quint64 id, AlbumCoverLoaderResult result) {
 
   if (id != id_) return;
@@ -86,7 +97,7 @@ void CurrentAlbumCoverLoader::AlbumCoverReady(const quint64 id, AlbumCoverLoader
   if (!result.album_cover.image.isNull()) {
     temp_cover_ = make_unique<TemporaryFile>(temp_file_pattern_);
     if (!temp_cover_->filename().isEmpty()) {
-      if (result.album_cover.image.save(temp_cover_->filename(), "JPEG")) {
+      if (ImageUtils::RemoveTransparency(result.album_cover.image).save(temp_cover_->filename(), "JPEG")) {
         result.temp_cover_url = QUrl::fromLocalFile(temp_cover_->filename());
       }
       else {
@@ -102,7 +113,7 @@ void CurrentAlbumCoverLoader::AlbumCoverReady(const quint64 id, AlbumCoverLoader
   if (!result.image_scaled.isNull()) {
     temp_cover_thumbnail_ = make_unique<TemporaryFile>(temp_file_pattern_);
     if (!temp_cover_thumbnail_->filename().isEmpty()) {
-      if (result.image_scaled.save(temp_cover_thumbnail_->filename(), "JPEG")) {
+      if (ImageUtils::RemoveTransparency(result.image_scaled).save(temp_cover_thumbnail_->filename(), "JPEG")) {
         thumbnail_url = QUrl::fromLocalFile(temp_cover_thumbnail_->filename());
       }
       else {

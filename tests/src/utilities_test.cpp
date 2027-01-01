@@ -50,6 +50,7 @@
 #include <QObject>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QTranslator>
 #include <QBuffer>
 
 #ifdef Q_OS_LINUX
@@ -70,6 +71,7 @@
 #include "utilities/envutils.h"
 #include "utilities/xmlutils.h"
 #include "utilities/strutils.h"
+#include "utilities/urlutils.h"
 #include "utilities/timeutils.h"
 #include "utilities/lrcutils.h"
 #include "utilities/randutils.h"
@@ -80,7 +82,6 @@
 #include "utilities/fileutils.h"
 #include "utilities/credentialsutils.h"
 #include "utilities/threadutils.h"
-#include "utilities/cddautils.h"
 #include "includes/sqlhelper.h"
 #include "core/logging.h"
 #include "core/temporaryfile.h"
@@ -293,6 +294,37 @@ TEST(UtilitiesTest, PrettySizeUsesLocale) {
 
 }
 
+TEST(UtilitiesTest, CountTextIsEnglishWithoutTranslation) {
+
+  EXPECT_EQ(u"0 songs"_s, Utilities::CountText("Test", "%n song(s)", 0, u"%1 song"_s, u"%1 songs"_s));
+  EXPECT_EQ(u"1 song"_s, Utilities::CountText("Test", "%n song(s)", 1, u"%1 song"_s, u"%1 songs"_s));
+  EXPECT_EQ(u"5 songs"_s, Utilities::CountText("Test", "%n song(s)", 5, u"%1 song"_s, u"%1 songs"_s));
+
+}
+
+TEST(UtilitiesTest, CountTextUsesPluralOfTranslation) {
+
+  class PluralTranslator : public QTranslator {
+   public:
+    bool isEmpty() const override { return false; }
+    QString translate(const char *context, const char *source_text, const char *disambiguation, int n) const override {
+      Q_UNUSED(disambiguation)
+      if (QLatin1String(context) != "Test"_L1 || QLatin1String(source_text) != "%n song(s)"_L1) return QString();
+      return n == 1 ? u"%n Lied"_s : u"%n Lieder"_s;
+    }
+  };
+
+  PluralTranslator translator;
+  QCoreApplication::installTranslator(&translator);
+  const QString singular = Utilities::CountText("Test", "%n song(s)", 1, u"%1 song"_s, u"%1 songs"_s);
+  const QString plural = Utilities::CountText("Test", "%n song(s)", 5, u"%1 song"_s, u"%1 songs"_s);
+  QCoreApplication::removeTranslator(&translator);
+
+  EXPECT_EQ(u"1 Lied"_s, singular);
+  EXPECT_EQ(u"5 Lieder"_s, plural);
+
+}
+
 TEST(UtilitiesTest, PrettySize2) {
 
   ASSERT_EQ(Utilities::PrettySize(QSize(22, 32)), u"22x32"_s);
@@ -348,6 +380,35 @@ TEST(UtilitiesTest, PathInDirectory) {
   // The root directory, and the root of a drive on Windows, end with a separator.
   EXPECT_TRUE(Utilities::PathInDirectory(u"/music"_s, u"/"_s));
   EXPECT_TRUE(Utilities::PathInDirectory(u"E:/music"_s, u"E:/"_s));
+
+}
+
+// Regression test: the path of a file on a network share was not encoded, so files with % or # in the path could not be opened.
+TEST(UtilitiesTest, UrlForGStreamer) {
+
+  // The hostname is part of the path for files on a network share.
+  for (const QString &path : {u"/music/song.flac"_s, u"/music/50% off.flac"_s, u"/music/100%25.flac"_s, u"/music/a #1.flac"_s, u"/music/what?.flac"_s, u"/music/bl\u00e5b\u00e6r.flac"_s}) {
+    QUrl url;
+    url.setScheme(u"file"_s);
+    url.setHost(u"server"_s);
+    url.setPath(path, QUrl::DecodedMode);
+    const QByteArray gst_url = Utilities::UrlForGStreamer(url);
+    EXPECT_TRUE(gst_url.startsWith("file:////server/music/")) << gst_url.toStdString();
+    EXPECT_EQ(u"//server"_s + path, QUrl::fromEncoded(gst_url).path(QUrl::FullyDecoded)) << gst_url.toStdString();
+#ifndef Q_OS_WIN32
+    // This is how GStreamer gets the filename.
+    gchar *filename = g_filename_from_uri(gst_url.constData(), nullptr, nullptr);
+    ASSERT_NE(nullptr, filename) << gst_url.toStdString();
+    EXPECT_EQ(u"//server"_s + path, QString::fromUtf8(filename));
+    g_free(filename);
+#endif
+  }
+
+  // Other URLs are not changed.
+  const QUrl local_url = QUrl::fromLocalFile(u"/music/50% #1.flac"_s);
+  EXPECT_EQ(local_url.toEncoded(), Utilities::UrlForGStreamer(local_url));
+  const QUrl stream_url(u"https://example.test/a%20b?c=%23"_s);
+  EXPECT_EQ(stream_url.toEncoded(), Utilities::UrlForGStreamer(stream_url));
 
 }
 
@@ -442,6 +503,40 @@ TEST(UtilitiesTest, QtMessagesDoNotLeaveBuffersForTheEventLoop) {
   EXPECT_EQ(0, counter.count);
   EXPECT_NE(std::string::npos, output.find("first line")) << output;
   EXPECT_NE(std::string::npos, output.find("second line")) << output;
+
+}
+
+// Regression test: info messages from Qt were logged as debug messages, so they were hidden when only debug messages should be.
+TEST(UtilitiesTest, QtInfoMessagesAreLoggedAsInfo) {
+
+  testing::internal::CaptureStdout();
+  qInfo("info message");
+  qWarning("warning message");
+  std::string output = testing::internal::GetCapturedStdout();
+  EXPECT_NE(std::string::npos, output.find(" INFO ")) << output;
+  EXPECT_NE(std::string::npos, output.find("info message")) << output;
+  EXPECT_NE(std::string::npos, output.find(" WARN ")) << output;
+  EXPECT_EQ(std::string::npos, output.find(" DEBUG ")) << output;
+
+  // Without debug messages, the info messages are still logged.
+  logging::SetLevels(u"*:%1"_s.arg(static_cast<int>(logging::Level_Info)));
+  testing::internal::CaptureStdout();
+  qInfo("info message");
+  output = testing::internal::GetCapturedStdout();
+  logging::SetLevels(u"*:%1"_s.arg(static_cast<int>(logging::Level_Debug)));
+  EXPECT_NE(std::string::npos, output.find("info message")) << output;
+
+}
+
+// Regression test: messages from Qt were converted to the local 8-bit encoding, but read as UTF-8, so other characters than ASCII were lost on Windows, where it's the ANSI code page.
+TEST(UtilitiesTest, QtMessagesKeepNonAsciiCharacters) {
+
+  const QString filename = u"Bl\u00e5b\u00e6r \u97f3\u697d.flac"_s;
+
+  testing::internal::CaptureStdout();
+  qWarning("Could not open %s", qUtf8Printable(filename));
+  const std::string output = testing::internal::GetCapturedStdout();
+  EXPECT_NE(std::string::npos, output.find(filename.toStdString())) << output;
 
 }
 
@@ -1045,6 +1140,52 @@ TEST(UtilitiesTest, CoverFilePathFromPatternIsNotHiddenOrReserved) {
     EXPECT_EQ(CoverUtils::CoverFilenameFromSource(Song::Source::Collection, QUrl(), u"Artist"_s, album, -1, QString(), u"jpg"_s), cover_filename(u"%album"_s, u"Artist"_s, album)) << album.toStdString();
   }
   EXPECT_EQ(u"Console.jpg"_s, cover_filename(u"%album"_s, u"Artist"_s, u"Console"_s));
+
+}
+
+// Regression test: the filename could be longer than the 255 bytes most file systems allow, so the cover wasn't saved.
+TEST(UtilitiesTest, CoverFilePathFromPatternIsNotTooLong) {
+
+  QTemporaryDir temp_dir;
+  ASSERT_TRUE(temp_dir.isValid());
+
+  CoverOptions options;
+  options.cover_type = CoverOptions::CoverType::Album;
+  options.cover_filename = CoverOptions::CoverFilename::Pattern;
+  options.cover_pattern = u"%albumartist-%album"_s;
+  options.cover_lowercase = true;
+  options.cover_replace_spaces = true;
+
+  const auto cover_filename = [&options, &temp_dir](const QString &artist, const QString &album) {
+    return QFileInfo(CoverUtils::CoverFilePath(options, Song::Source::Collection, artist, album, -1, QString(), temp_dir.path(), QUrl(), u"jpg"_s)).fileName();
+  };
+
+  // The longest filename which is kept as it is.
+  const QString artist(130, u'a');
+  EXPECT_EQ(artist + u'-' + QString(105, u'b') + u".jpg"_s, cover_filename(artist, QString(105, u'b')));
+
+  const QString filename1 = cover_filename(artist, QString(106, u'b'));
+  EXPECT_EQ(240, filename1.length());
+  EXPECT_TRUE(filename1.startsWith(artist + u"-bbb"_s)) << filename1.toStdString();
+  EXPECT_TRUE(filename1.endsWith(u".jpg"_s)) << filename1.toStdString();
+  EXPECT_EQ(filename1, cover_filename(artist, QString(106, u'b')));
+
+  // Albums where only the end of the name is different don't get the same filename.
+  const QString filename2 = cover_filename(artist, QString(200, u'b') + u" 1"_s);
+  const QString filename3 = cover_filename(artist, QString(200, u'b') + u" 2"_s);
+  EXPECT_NE(filename2, filename3);
+
+  // Transliterating makes these names longer.
+  const QString filename4 = cover_filename(QString(40, u'中'), QString(40, u'中'));
+  EXPECT_EQ(240, filename4.length());
+
+  // The files can be written, also with a zero in front, which is added when the file exists.
+  for (const QString &filename : {filename1, filename2, filename3, filename4, QString(u"0"_s + filename1)}) {
+    QSaveFile file(temp_dir.filePath(filename));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly)) << file.errorString().toStdString();
+    EXPECT_EQ(5, file.write("cover"));
+    EXPECT_TRUE(file.commit()) << file.errorString().toStdString();
+  }
 
 }
 

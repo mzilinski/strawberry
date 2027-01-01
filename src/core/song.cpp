@@ -61,6 +61,7 @@
 #include "core/iconloader.h"
 #include "core/enginemetadata.h"
 #include "utilities/strutils.h"
+#include "utilities/urlutils.h"
 #include "utilities/timeutils.h"
 #include "utilities/coverutils.h"
 #include "constants/timeconstants.h"
@@ -690,6 +691,11 @@ const QString &Song::effective_composersort() const { return d->composersort_.is
 const QString &Song::effective_performersort() const { return d->performersort_.isEmpty() ? d->performer_ : d->performersort_; }
 int Song::effective_originalyear() const { return d->originalyear_ < 0 ? d->year_ : d->originalyear_; }
 const QString &Song::playlist_effective_albumartist() const { return is_compilation() ? d->albumartist_ : effective_albumartist(); }
+// The album artist the album is listed with in the collection, the songs of a compilation can have different artists, so compilations are listed without one.
+// Songs without an album are not part of a compilation.
+QString Song::collection_albumartist() const { return is_compilation() && !d->album_.isEmpty() ? QString() : effective_albumartist(); }
+// The album artist for searching for the cover and for the filename of the cover, the artist of the song is not used for compilations, since it's not the artist of the other songs.
+const QString &Song::cover_albumartist() const { return is_compilation() && !d->album_.isEmpty() ? d->albumartist_ : effective_albumartist(); }
 const QString &Song::playlist_effective_albumartistsort() const { return is_compilation() ? (!d->albumartistsort_.isEmpty() ? d->albumartistsort_ : d->albumartist_) : effective_albumartistsort(); }
 
 bool Song::is_metadata_good() const { return !d->url_.isEmpty() && !d->artist_.isEmpty() && !d->title_.isEmpty(); }
@@ -865,6 +871,7 @@ bool Song::save_embedded_cover_supported(const FileType filetype) {
          filetype == FileType::OggOpus ||
          filetype == FileType::MPEG ||
          filetype == FileType::MP4 ||
+         filetype == FileType::ALAC ||
          filetype == FileType::WAV ||
          filetype == FileType::AIFF;
 
@@ -1179,6 +1186,17 @@ bool Song::IsOnSameDisc(const Song &other) const {
   return std::max(0, disc()) == std::max(0, other.disc());
 }
 
+// The cover is changed for the disc of the album, or of the compilation, so the current song needs these when they changed.
+void Song::SetDiscAndCompilation(const Song &other) {
+
+  set_disc(other.disc());
+  set_compilation(other.compilation());
+  set_compilation_detected(other.compilation_detected());
+  set_compilation_on(other.compilation_on());
+  set_compilation_off(other.compilation_off());
+
+}
+
 // Songs without tags have an empty title, and songs which are still loading have the filename as title, so these can be equal for different songs.
 bool Song::HasSimilarMetadata(const Song &song) {
 
@@ -1206,6 +1224,11 @@ bool Song::IsSimilar(const Song &other) const {
 
 Song::Source Song::SourceFromURL(const QUrl &url) {
 
+  // The host is the domain or a subdomain of it, not another domain which ends with the same text.
+  const auto is_domain = [host = url.host()](const QLatin1String domain) {
+    return host.endsWith(domain, Qt::CaseInsensitive) && (host.length() == domain.size() || host.at(host.length() - domain.size() - 1) == u'.');
+  };
+
   if (url.isLocalFile()) return Source::LocalFile;
   if (url.scheme() == u"cdda"_s) return Source::CDDA;
   if (url.scheme() == u"subsonic"_s) return Source::Subsonic;
@@ -1215,11 +1238,11 @@ Song::Source Song::SourceFromURL(const QUrl &url) {
   if (url.scheme() == u"qobuz"_s) return Source::Qobuz;
   if (url.scheme() == u"jellyfin"_s) return Source::Jellyfin;
   if (url.scheme() == u"http"_s || url.scheme() == u"https"_s || url.scheme() == u"rtsp"_s) {
-    if (url.host().endsWith("tidal.com"_L1, Qt::CaseInsensitive)) { return Source::Tidal; }
-    if (url.host().endsWith("spotify.com"_L1, Qt::CaseInsensitive)) { return Source::Spotify; }
-    if (url.host().endsWith("qobuz.com"_L1, Qt::CaseInsensitive)) { return Source::Qobuz; }
-    if (url.host().endsWith("somafm.com"_L1, Qt::CaseInsensitive)) { return Source::SomaFM; }
-    if (url.host().endsWith("radioparadise.com"_L1, Qt::CaseInsensitive)) { return Source::RadioParadise; }
+    if (is_domain("tidal.com"_L1)) return Source::Tidal;
+    if (is_domain("spotify.com"_L1)) return Source::Spotify;
+    if (is_domain("qobuz.com"_L1)) return Source::Qobuz;
+    if (is_domain("somafm.com"_L1)) return Source::SomaFM;
+    if (is_domain("radioparadise.com"_L1)) return Source::RadioParadise;
     return Source::Stream;
   }
   else return Source::Unknown;
@@ -1690,14 +1713,21 @@ void Song::InitFromQuery(const QSqlRecord &r, const bool reliable_metadata, cons
   d->samplerate_ = SqlHelper::ValueToInt(r, ColumnIndex(u"samplerate"_s) + col);
   d->bitdepth_ = SqlHelper::ValueToInt(r, ColumnIndex(u"bitdepth"_s) + col);
   if (!r.value(ColumnIndex(u"ebur128_integrated_loudness_lufs"_s) + col).isNull()) {
-    d->ebur128_integrated_loudness_lufs_ = r.value(ColumnIndex(u"ebur128_integrated_loudness_lufs"_s) + col).toDouble();
+    const double ebur128_integrated_loudness_lufs = r.value(ColumnIndex(u"ebur128_integrated_loudness_lufs"_s) + col).toDouble();
+    // Songs which were too short or too quiet to be measured were stored with an infinite loudness.
+    if (std::isfinite(ebur128_integrated_loudness_lufs)) {
+      d->ebur128_integrated_loudness_lufs_ = ebur128_integrated_loudness_lufs;
+    }
+    else {
+      d->ebur128_analysis_failed_ = true;
+    }
   }
   if (!r.value(ColumnIndex(u"ebur128_loudness_range_lu"_s) + col).isNull()) {
     const double ebur128_loudness_range_lu = r.value(ColumnIndex(u"ebur128_loudness_range_lu"_s) + col).toDouble();
     if (ebur128_loudness_range_lu < 0.0) {
       d->ebur128_analysis_failed_ = true;
     }
-    else {
+    else if (!d->ebur128_analysis_failed_) {
       d->ebur128_loudness_range_lu_ = ebur128_loudness_range_lu;
     }
   }
@@ -1781,10 +1811,13 @@ void Song::InitFromFilePartial(const QString &filename, const QFileInfo &fileinf
 
 }
 
+// The covers of compilations are saved without the artist of the song, but can also have been saved with it before.
+// They can also have been saved without the album artist before, from the album cover manager.
+// A song with an embedded cover has a cover, so the cache is not used, since it can have a cover which was replaced by the embedded cover.
 void Song::InitArtManual() {
 
   // If we don't have cover art, check if we have one in the cache
-  if (d->art_manual_.isEmpty() && !effective_albumartist().isEmpty() && !effective_album().isEmpty()) {
+  if (d->art_manual_.isEmpty() && !d->art_embedded_ && !effective_albumartist().isEmpty() && !effective_album().isEmpty()) {
     static const std::array<QString, kSourceCount> image_cache_dirs = []() {
       std::array<QString, kSourceCount> dirs;
       for (int i = 0; i < kSourceCount; ++i) {
@@ -1794,9 +1827,15 @@ void Song::InitArtManual() {
     }();
     const int source = static_cast<int>(d->source_);
     const QString image_cache_dir = source >= 0 && source < kSourceCount ? image_cache_dirs[static_cast<size_t>(source)] : ImageCacheDir(d->source_);
-    const QString path = image_cache_dir + QLatin1Char('/') + QString::fromLatin1(CoverUtils::Sha1CoverHash(effective_albumartist(), effective_album(), disc()).toHex()) + u".jpg"_s;
-    if (QFile::exists(path)) {
-      d->art_manual_ = QUrl::fromLocalFile(path);
+    QStringList albumartists = QStringList() << cover_albumartist();
+    if (is_compilation() && !d->album_.isEmpty() && !albumartists.first().isEmpty()) albumartists << QString();
+    if (albumartists.first() != effective_albumartist()) albumartists << effective_albumartist();
+    for (const QString &albumartist : std::as_const(albumartists)) {
+      const QString path = image_cache_dir + QLatin1Char('/') + QString::fromLatin1(CoverUtils::Sha1CoverHash(albumartist, effective_album(), disc()).toHex()) + u".jpg"_s;
+      if (QFile::exists(path)) {
+        d->art_manual_ = QUrl::fromLocalFile(path);
+        break;
+      }
     }
   }
 

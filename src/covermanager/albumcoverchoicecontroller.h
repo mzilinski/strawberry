@@ -50,6 +50,7 @@
 #include "confirmedcoverfiles.h"
 
 class QFileDialog;
+class QThreadPool;
 class QAction;
 class QActionGroup;
 class QMenu;
@@ -100,9 +101,11 @@ class AlbumCoverChoiceController : public QWidget {
   QList<QAction*> GetAllActions();
 
   AlbumCoverImageResult LoadImageFromFile(Song &song);
+  AlbumCoverImageResult LoadImageFromFile(const QString &cover_file);
+  AlbumCoverImageResult LoadImageFromDrop(const QDropEvent *e);
   QUrl LoadCoverFromFile(Song &song);
 
-  void SaveCoverToFileManual(const Song &song, const AlbumCoverImageResult &result);
+  void SaveCoverToFileManual(const Song &song, const AlbumCoverImageResult result);  // clazy:exclude=function-args-by-ref
 
   bool SaveCoverToChosenFile(const QString &filename, const AlbumCoverImageResult &result);
 
@@ -116,7 +119,7 @@ class AlbumCoverChoiceController : public QWidget {
 
   void ClearCover(Song &song);
 
-  bool DeleteCover(Song &song, const bool unset = false, const ConfirmedCoverFiles &confirmed_files = ConfirmedCoverFiles());
+  bool DeleteCover(Song &song, const bool unset = false, const ConfirmedCoverFiles &confirmed_files = ConfirmedCoverFiles(), const QList<QUrl> &urls = QList<QUrl>());
 
   static QStringList CoverFilesOutsideCache(const SongList &songs);
 
@@ -127,6 +130,8 @@ class AlbumCoverChoiceController : public QWidget {
   bool CanDeleteCovers(const SongList &songs, const ConfirmedCoverFiles &confirmed_files);
 
   bool CanDeleteCovers(const QList<std::pair<Song, ConfirmedCoverFiles>> &songs);
+
+  QList<QUrl> ReplacedCoversInCache(const Song &song, const QList<QUrl> &urls) const;
 
   static bool CanDeleteCoverFile(const Song::Source source, const QString &filename, const ConfirmedCoverFiles &confirmed_files);
 
@@ -155,6 +160,9 @@ class AlbumCoverChoiceController : public QWidget {
   void SaveCoverEmbeddedToCollectionSongs(const QString &effective_albumartist, const QString &effective_album, const int disc, const QString &cover_filename, const QByteArray &image_data = QByteArray(), const QString &mime_type = QString());
   void SaveCoverEmbeddedToSong(const Song &song, const QString &cover_filename, const QByteArray &image_data, const QString &mime_type = QString());
 
+  quint64 NextCoverSaveId();
+  bool CoverRemovedSinceSave(const Song &song, const quint64 cover_save_id) const;
+
   static bool CanAcceptDrag(const QDragEnterEvent *e);
 
  public Q_SLOTS:
@@ -162,7 +170,7 @@ class AlbumCoverChoiceController : public QWidget {
 
  private Q_SLOTS:
   void AlbumCoverFetched(const quint64 id, const AlbumCoverImageResult &result, const CoverSearchStatistics &statistics);
-  void SaveEmbeddedCoverFinished(TaggerReplyPtr reply, Song song, const bool art_embedded);
+  void SaveEmbeddedCoverFinished(TaggerReplyPtr reply, Song song, const bool art_embedded, const quint64 cover_save_id);
 
  Q_SIGNALS:
   void Error(const QString &error);
@@ -170,10 +178,22 @@ class AlbumCoverChoiceController : public QWidget {
   void EmbeddedCoverSaved(const Song &song, const bool success);
 
  private:
+  static void UpdateManualArt(const SharedPtr<CollectionBackend> collection_backend, const Song &song, const QUrl &art_manual);
   static QString GetInitialPathForFileDialog(const Song &song, const QString &filename);
+  bool IsCoverOfCurrentSong(const Song &song) const;
   void LoadCurrentAlbumCover(const Song &song);
+  void ClearDeletedAlbumCover(Song &song, const QList<QUrl> &urls, const QList<QUrl> &art_urls);
+  bool SaveCoverDataToFile(const QString &filename, const QByteArray &image_data);
+  void SaveCoverEmbeddedToSong(const Song &song, const QString &cover_filename, const QByteArray &image_data, const QString &mime_type, const quint64 cover_save_id);
+  void SaveCoverFileToCollectionSongs(const SongList &songs, const QString &cover_filename, const QByteArray &image_data, const QString &mime_type);
+  static QString FileCoverKey(const Song::Source source, const QUrl &url);
+  static QString AlbumCoverKey(const Song &song);
+  void CoverRemoved(const Song &song);
 
   static bool IsKnownImageExtension(const QString &suffix);
+  static bool CanChangeAlbumCover(const Song &song);
+  static bool HasCoverOrIsUnset(const Song &song);
+  bool CoverChangedWhileSearching(const Song &song);
   static bool IsInCoverCache(const Song::Source source, const QString &filename);
   bool DeleteCoverFile(const Song::Source source, const QUrl &url, const ConfirmedCoverFiles &confirmed_files);
 
@@ -205,6 +225,9 @@ class AlbumCoverChoiceController : public QWidget {
   QList<Song> cover_save_tasks_;
   QHash<Song, bool> cover_save_results_;
   QMutex mutex_cover_save_tasks_;
+  QThreadPool *cover_save_thread_pool_;
+  quint64 last_cover_save_id_;
+  QHash<QString, quint64> removed_covers_;
 
   CoverOptions cover_options_;
   bool save_embedded_cover_override_;
